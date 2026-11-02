@@ -1,0 +1,65 @@
+# =============================================
+# SarungSantriStore - .gitignore
+# =============================================
+
+# === Konfigurasi Sensitif (PENTING!) ===
+# File config berisi password database — JANGAN push!
+config/database.php
+assets/config/database.php
+assets/config/app.php
+
+# === File cPanel-Generated ===
+.htaccess
+.user.ini
+
+# === File Upload User (Gambar Produk, Kategori, dll) ===
+# Folder uploads di-track, tapi isinya tidak
+uploads/categories/*
+uploads/products/*
+uploads/settings/*
+uploads/variants/*
+uploads/uploads/**
+!uploads/.htaccess
+!uploads/*/.gitkeep
+
+# Symlink / duplikat uploads di assets
+assets/uploads/categories/*
+assets/uploads/products/*
+assets/uploads/settings/*
+assets/uploads/variants/*
+!assets/uploads/*/.gitkeep
+
+# === File Temporary & Scratch ===
+scratch/
+test_payments.php
+Demo APK.txt
+
+# === SQL Dump (bisa berisi data sensitif) ===
+*.sql
+
+# === OS & IDE Files ===
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+
+# VS Code
+.vscode/
+
+# PHPStorm / JetBrains
+.idea/
+*.iml
+
+# === PHP & Composer ===
+vendor/
+composer.lock
+
+# === Log Files ===
+*.log
+logs/
+
+# === Environment ===
+.env
+.env.*
