@@ -149,6 +149,7 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="<?= htmlspecialchars($product['name']) ?> - <?= $storeName ?>">
     <title><?= htmlspecialchars($product['name']) ?> - <?= $storeName ?></title>
+    <link rel="icon" type="image/png" href="<?= ASSETS_URL ?>/img/logo_login.png">
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

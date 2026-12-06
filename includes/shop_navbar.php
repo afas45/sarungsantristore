@@ -15,10 +15,7 @@ $searchVal   = $searchVal   ?? '';
 $searchCatId = $searchCatId ?? 0;
 $showSearch  = $showSearch  ?? true;
 
-$storeLogo = getSetting('store_logo');
-$logoSrc   = $storeLogo
-    ? BASE_URL . '/' . $storeLogo
-    : BASE_URL . '/assets/img/logo_SSS.png';
+$logoSrc = ASSETS_URL . '/img/logo_login.png';
 ?>
 <nav class="shop-navbar" role="navigation" aria-label="Navigasi Toko">
     <div class="shop-navbar-inner">
@@ -45,9 +42,8 @@ $logoSrc   = $storeLogo
             <img src="<?= htmlspecialchars($logoSrc) ?>"
                  alt="Logo"
                  class="shop-logo-icon"
-                 width="32" height="32"
                  loading="eager"
-                 style="background:none;object-fit:contain;padding:0;border-radius:4px;">
+                 style="width:auto;height:28px;max-width:56px;background:none;object-fit:contain;padding:0;border-radius:4px;">
             <?= htmlspecialchars($storeName) ?>
         </a>
 

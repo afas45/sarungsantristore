@@ -127,7 +127,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title>Login - <?= APP_NAME ?></title>
     <?php
     $storeLogo = getSetting('store_logo');
-    $favicon = $storeLogo ? BASE_URL . '/' . $storeLogo : ASSETS_URL . '/img/logo_s.png';   
+    $favicon = ASSETS_URL . '/img/logo_login.png';
     $loginBg = getSetting('login_bg_image');
     $showFormClass = ($error || $success) ? 'visible' : '';
     ?>

@@ -1034,8 +1034,8 @@
     }
 
     .shop-logo img.shop-logo-icon {
-        width: 28px;
-        height: 28px;
+        width: auto;
+        height: 24px;
     }
 }
 

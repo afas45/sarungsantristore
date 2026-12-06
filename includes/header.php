@@ -9,8 +9,7 @@ $pageTitle = $pageTitle ?? 'Dashboard';
 $pageSubtitle = $pageSubtitle ?? '';
 $breadcrumbs = $breadcrumbs ?? [];
 
-$storeLogo = getSetting('store_logo');
-$favicon = $storeLogo ? BASE_URL . '/' . $storeLogo : ASSETS_URL . '/img/logo_s.png';
+$favicon = ASSETS_URL . '/img/logo_login.png';
 ?>
 <!DOCTYPE html>
 <html lang="id">
