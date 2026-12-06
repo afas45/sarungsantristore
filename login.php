@@ -394,7 +394,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="pattern-overlay"></div>
         <div class="hero-container">
             <div class="hero-left">
-                <img src="<?= $storeLogo ? BASE_URL . '/' . $storeLogo : BASE_URL . '/assets/img/logo_s.png' ?>" alt="Logo" style="height: 110px; margin-bottom: 10px;">
+                <img src="<?= ASSETS_URL ?>/img/logo_login.png" alt="Logo" style="height: 110px; max-width: 100%; width: auto; object-fit: contain; margin-bottom: 10px;">
                 <div style="font-size: 1.35rem; font-weight: 800; color: var(--primary); margin-bottom: 8px;">SarungSantriStore</div>
                 <h1 class="hero-title">Pusat Sarung &<br><span>Fashion Santri</span></h1>
                 <p class="hero-desc">
