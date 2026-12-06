@@ -398,7 +398,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <div style="font-size: 1.35rem; font-weight: 800; color: var(--primary); margin-bottom: 8px;">SarungSantriStore</div>
                 <h1 class="hero-title">Pusat Sarung &<br><span>Fashion Santri</span></h1>
                 <p class="hero-desc">
-                    Temukan berbagai koleksi sarung, baju koko, peci, dan fashion muslim lainnya. 
+                    Temukan berbagai koleksi sarung, aksesoris dan fashion muslim lainnya. 
                     Belanja kebutuhan fashion Anda yang elegan, nyaman, dan berkualitas!
                 </p>
                 <div class="social-icons-hero" style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap; justify-content: flex-start;">
