@@ -89,13 +89,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // =============================================
 // FETCH DATA
 // =============================================
-$stmt = $db->query("
+$search = sanitize($_GET['search'] ?? '');
+$params = [];
+$whereClause = "";
+
+if ($search !== '') {
+    $whereClause = "WHERE (c.name LIKE ? OR p.name LIKE ? OR c.id = ?)";
+    $params = ["%$search%", "%$search%", (int)$search];
+}
+
+$stmt = $db->prepare("
     SELECT c.*, p.name as parent_name,
     (SELECT COUNT(*) FROM products WHERE category_id = c.id) as product_count
     FROM categories c 
     LEFT JOIN categories p ON c.parent_id = p.id
+    $whereClause
     ORDER BY COALESCE(c.parent_id, c.id) ASC, (c.parent_id IS NOT NULL) ASC, c.id ASC
 ");
+$stmt->execute($params);
 $categories = $stmt->fetchAll();
 
 $stmtParent = $db->query("SELECT id, name FROM categories WHERE parent_id IS NULL ORDER BY name");
@@ -106,12 +117,20 @@ include INCLUDES_PATH . '/header.php';
 
 <!-- Toolbar -->
 <div class="toolbar">
-    <form method="GET" style="display:flex; gap:8px; align-items:center; flex:1;">
-        <div class="search-box" style="flex:1; max-width:400px; margin-right:8px;">
+    <form method="GET" action="categories.php" style="display:flex; gap:8px; align-items:center; flex:1;" onsubmit="event.preventDefault(); filterTable(document.getElementById('searchCategory').value);">
+        <div class="search-box" style="flex:1; max-width:400px; margin-right:8px; position:relative;">
             <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
-            <input type="text" class="form-control" placeholder="Cari kategori..." id="searchCategory" oninput="filterTable(this.value)">
+            <input type="text" name="search" class="form-control" placeholder="Cari kategori atau induk..." id="searchCategory" 
+                   value="<?= htmlspecialchars($search) ?>" 
+                   autocomplete="off"
+                   oninput="filterTable(this.value)"
+                   onkeydown="if(event.key === 'Enter'){ event.preventDefault(); filterTable(this.value); }">
+            <button type="button" id="clearSearchBtn" onclick="clearCategorySearch()" 
+                    style="position:absolute; right:10px; top:50%; transform:translateY(-50%); background:none; border:none; cursor:pointer; color:var(--gray-400); display:<?= $search !== '' ? 'block' : 'none' ?>; padding:4px;" title="Hapus pencarian">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
         </div>
     </form>
     <div class="filter-group">
@@ -150,10 +169,10 @@ include INCLUDES_PATH . '/header.php';
                 </thead>
                 <tbody>
                     <?php if (empty($categories)): ?>
-                        <tr><td colspan="7" class="text-center text-muted" style="padding:40px;">Belum ada kategori</td></tr>
+                        <tr><td colspan="7" class="text-center text-muted" style="padding:40px;">Belum ada kategori<?= $search !== '' ? " dengan kata kunci '" . htmlspecialchars($search) . "'" : "" ?></td></tr>
                     <?php else: ?>
                         <?php foreach ($categories as $idx => $cat): ?>
-                            <tr data-name="<?= strtolower($cat['name']) ?>" style="<?= $cat['parent_id'] ? 'background:#fafafa;' : '' ?>">
+                            <tr class="category-row" data-search="<?= htmlspecialchars(mb_strtolower($cat['name'] . ' ' . ($cat['parent_name'] ?? '') . ' ' . $cat['id']), ENT_QUOTES) ?>" style="<?= $cat['parent_id'] ? 'background:#fafafa;' : '' ?>">
                                 <td><?= $cat['id'] ?></td>
                                 <td>
                                     <?php if ($cat['icon']): ?>
@@ -207,6 +226,12 @@ include INCLUDES_PATH . '/header.php';
                                 </td>
                             </tr>
                         <?php endforeach; ?>
+                        <tr id="noCategoryMatchRow" style="display:none;">
+                            <td colspan="7" class="text-center text-muted" style="padding:40px;">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="margin-bottom:8px; opacity:0.6;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                                <div>Tidak ada kategori yang cocok dengan pencarian</div>
+                            </td>
+                        </tr>
                     <?php endif; ?>
                 </tbody>
             </table>
@@ -286,13 +311,46 @@ document.querySelector('[onclick="openModal(\'modalCategory\')"]').addEventListe
 });
 
 function filterTable(query) {
-    const rows = document.querySelectorAll('#categoryTable tbody tr[data-name]');
-    query = query.toLowerCase();
+    query = (query || '').trim().toLowerCase();
+    const clearBtn = document.getElementById('clearSearchBtn');
+    if (clearBtn) {
+        clearBtn.style.display = query.length > 0 ? 'block' : 'none';
+    }
+
+    const rows = document.querySelectorAll('#categoryTable tbody tr.category-row');
+    let visibleCount = 0;
+
     rows.forEach(row => {
-        const name = row.getAttribute('data-name');
-        row.style.display = name.includes(query) ? '' : 'none';
+        const searchData = row.getAttribute('data-search') || '';
+        if (!query || searchData.includes(query)) {
+            row.style.display = '';
+            visibleCount++;
+        } else {
+            row.style.display = 'none';
+        }
     });
+
+    const noMatchRow = document.getElementById('noCategoryMatchRow');
+    if (noMatchRow) {
+        noMatchRow.style.display = (visibleCount === 0 && rows.length > 0) ? '' : 'none';
+    }
 }
+
+function clearCategorySearch() {
+    const input = document.getElementById('searchCategory');
+    if (input) {
+        input.value = '';
+        filterTable('');
+        input.focus();
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const searchInput = document.getElementById('searchCategory');
+    if (searchInput && searchInput.value.trim() !== '') {
+        filterTable(searchInput.value);
+    }
+});
 </script>
 
 <?php include INCLUDES_PATH . '/footer.php'; ?>

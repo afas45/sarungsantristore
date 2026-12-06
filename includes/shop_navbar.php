@@ -59,9 +59,6 @@ $logoSrc   = $storeLogo
                 <line x1="21" y1="21" x2="16.65" y2="16.65"/>
             </svg>
             <form action="<?= BASE_URL ?>/shop/category.php" method="GET" style="width:100%;">
-                <?php if ($searchCatId): ?>
-                    <input type="hidden" name="category" value="<?= (int)$searchCatId ?>">
-                <?php endif; ?>
                 <input type="search" name="search" placeholder="Cari sarung atau perlengkapan..."
                        value="<?= htmlspecialchars($searchVal) ?>" autocomplete="off"
                        style="width:100%;outline:none;border:none;background:transparent;color:#fff;font-size:15px;">
@@ -153,9 +150,6 @@ $logoSrc   = $storeLogo
         <!-- Mobile Search Dropdown -->
         <div id="mobileSearchDropdown" style="display: none; position: absolute; right: 16px; left: 16px; top: 60px; background: #fff; box-shadow: 0 10px 20px rgba(0,0,0,0.1); border-radius: 12px; padding: 12px; z-index: 1000; border: 1px solid #e5e7eb;">
             <form action="<?= BASE_URL ?>/shop/category.php" method="GET" style="display: flex; gap: 8px; width: 100%; margin: 0;">
-                <?php if ($searchCatId): ?>
-                    <input type="hidden" name="category" value="<?= (int)$searchCatId ?>">
-                <?php endif; ?>
                 <input type="search" id="mobileHeaderSearchInput" name="search" placeholder="Cari produk..."
                        value="<?= htmlspecialchars($searchVal) ?>" autocomplete="off"
                        style="flex: 1; padding: 10px 14px; border: 1px solid #e5e7eb; border-radius: 8px; outline: none; font-size: 15px; color: #1f2937; background: #f9fafb; min-width: 0; transition: border-color 0.2s;">

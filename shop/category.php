@@ -26,9 +26,13 @@ $where = "WHERE p.is_active = 1 AND p.online_visibility = 'show' AND (p.category
 $params = [];
 
 if ($search) {
-    $where .= " AND (p.name LIKE ? OR p.sku LIKE ?)";
-    $params[] = "%$search%";
-    $params[] = "%$search%";
+    $where .= " AND (p.name LIKE ? OR p.sku LIKE ? OR pv.sku LIKE ? OR pv.variation_name LIKE ? OR c.name LIKE ?)";
+    $searchWild = "%$search%";
+    $params[] = $searchWild;
+    $params[] = $searchWild;
+    $params[] = $searchWild;
+    $params[] = $searchWild;
+    $params[] = $searchWild;
 }
 if ($catId) {
     $stmtSub = $db->prepare("SELECT id FROM categories WHERE parent_id = ?");
