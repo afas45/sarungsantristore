@@ -1,0 +1,8 @@
+---
+deployment:
+  tasks:
+    - export DEPLOYPATH=$HOME/public_html/
+    - /bin/mkdir -p $DEPLOYPATH/uploads/categories $DEPLOYPATH/uploads/products $DEPLOYPATH/uploads/settings $DEPLOYPATH/uploads/variants
+    - /bin/cp -Rf admin api assets config includes pos shop $DEPLOYPATH
+    - /bin/cp -f *.php $DEPLOYPATH
+    - /bin/cp -f uploads/.htaccess $DEPLOYPATH/uploads/.htaccess

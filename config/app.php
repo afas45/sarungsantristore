@@ -13,7 +13,11 @@ header("X-XSS-Protection: 1; mode=block"); // Enforce XSS protection
 // =============================================
 // ENVIRONMENT & ERROR REPORTING
 // =============================================
-define('APP_ENV', 'development'); // Ubah ke 'production' saat sudah di hosting live
+$serverHost = strtolower(explode(':', $_SERVER['HTTP_HOST'] ?? 'localhost')[0]);
+$isLocalEnv = in_array($serverHost, ['localhost', '127.0.0.1', '::1'], true)
+    || substr($serverHost, -6) === '.local'
+    || substr($serverHost, -5) === '.test';
+define('APP_ENV', $isLocalEnv ? 'development' : 'production'); // Otomatis 'development' di localhost, 'production' di hosting live
 
 if (APP_ENV === 'production') {
     ini_set('display_errors', 0);
