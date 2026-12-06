@@ -32,7 +32,6 @@ assets/uploads/variants/*
 # === File Temporary & Scratch ===
 scratch/
 test_payments.php
-Demo APK.txt
 
 # === SQL Dump (bisa berisi data sensitif) ===
 *.sql
