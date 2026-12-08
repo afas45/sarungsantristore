@@ -70,7 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Login / Register - <?= APP_NAME ?></title>
-    <link rel="icon" type="image/png" href="<?= ASSETS_URL ?>/img/logo_login.png">
+    <link rel="icon" type="image/png" href="<?= ASSETS_URL ?>/img/logo_header.png">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="<?= APP_URL ?>/assets/css/main.css">
     <link rel="stylesheet" href="<?= APP_URL ?>/assets/css/ecommerce.css">

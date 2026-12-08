@@ -9,7 +9,7 @@ $pageTitle = $pageTitle ?? 'Dashboard';
 $pageSubtitle = $pageSubtitle ?? '';
 $breadcrumbs = $breadcrumbs ?? [];
 
-$favicon = ASSETS_URL . '/img/logo_login.png';
+$favicon = ASSETS_URL . '/img/logo_header.png';
 ?>
 <!DOCTYPE html>
 <html lang="id">

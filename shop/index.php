@@ -175,7 +175,7 @@ function getCategoryIcon($name) {
     <title><?= $storeName ?> - Toko Online</title>
     
     <?php
-    $favicon = ASSETS_URL . '/img/logo_login.png';
+    $favicon = ASSETS_URL . '/img/logo_header.png';
     ?>
     <link rel="icon" type="image/png" href="<?= $favicon ?>">
     

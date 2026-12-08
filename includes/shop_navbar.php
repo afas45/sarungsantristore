@@ -15,7 +15,7 @@ $searchVal   = $searchVal   ?? '';
 $searchCatId = $searchCatId ?? 0;
 $showSearch  = $showSearch  ?? true;
 
-$logoSrc = ASSETS_URL . '/img/logo_login.png';
+$logoSrc = ASSETS_URL . '/img/logo_header.png';
 ?>
 <nav class="shop-navbar" role="navigation" aria-label="Navigasi Toko">
     <div class="shop-navbar-inner">
@@ -43,7 +43,7 @@ $logoSrc = ASSETS_URL . '/img/logo_login.png';
                  alt="Logo"
                  class="shop-logo-icon"
                  loading="eager"
-                 style="width:auto;height:28px;max-width:56px;background:none;object-fit:contain;padding:0;border-radius:4px;">
+                 style="width:36px;height:36px;background:none;object-fit:contain;padding:0;border-radius:4px;">
             <?= htmlspecialchars($storeName) ?>
         </a>
 

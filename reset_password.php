@@ -107,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $tokenOk) {
     }
 }
 
-$favicon = ASSETS_URL . '/img/logo_login.png';
+$favicon = ASSETS_URL . '/img/logo_header.png';
 ?>
 <!DOCTYPE html>
 <html lang="id">

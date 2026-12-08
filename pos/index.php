@@ -21,7 +21,7 @@ $hasOpenShift = $stmt->fetch() ? 'true' : 'false';
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="base-url" content="<?= BASE_URL ?>">
     <title>POS Kasir - <?= APP_NAME ?></title>
-    <link rel="icon" type="image/png" href="<?= ASSETS_URL ?>/img/logo_login.png">
+    <link rel="icon" type="image/png" href="<?= ASSETS_URL ?>/img/logo_header.png">
     
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -40,7 +40,7 @@ $hasOpenShift = $stmt->fetch() ? 'true' : 'false';
             <!-- POS Header -->
             <div class="pos-header">
                 <div class="pos-brand">
-                    <img src="<?= BASE_URL ?>/assets/img/logo_SSS.png" alt="Logo" class="pos-brand-logo" style="background:none; object-fit:contain; padding:0; border-radius:4px;">
+                    <img src="<?= ASSETS_URL ?>/img/logo_header.png" alt="Logo" class="pos-brand-logo" style="background:none; object-fit:contain; padding:0; border-radius:4px;">
                     <span><?= APP_NAME ?></span>
                 </div>
                 
