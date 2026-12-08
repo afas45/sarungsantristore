@@ -53,92 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // EXPORT HARGA PRODUK → CSV
 // =============================================
 if (isset($_GET['export'])) {
-    header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename=harga_produk_' . date('Ymd_His') . '.csv');
-    $out = fopen('php://output', 'w');
-    // BOM untuk Excel agar bisa baca UTF-8
-    fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
-
-    // Urutan: Reseller dulu, Umum kedua, lalu sisanya by id
-    $ptList = $db->query("
-        SELECT id, name FROM price_types
-        ORDER BY CASE WHEN name = 'Reseller' THEN 0 WHEN name = 'Umum' THEN 1 ELSE 2 END, id ASC
-    ")->fetchAll(PDO::FETCH_ASSOC);
-
-    // Header baris
-    $hdrRow = ['SKU Induk', 'Nama Produk', 'Kategori', 'HPP', 'Label Harga', 'Min. Qty'];
-    foreach ($ptList as $pt) {
-        $hdrRow[] = ($pt['name'] === 'Umum') ? 'Harga Umum' : 'Harga ' . $pt['name'];
-    }
-    fputcsv($out, $hdrRow);
-
-    // Ambil semua produk
-    $prods = $db->query("
-        SELECT p.id, p.sku, p.name, c.name AS category, p.base_price
-        FROM products p
-        LEFT JOIN categories c ON p.category_id = c.id
-        ORDER BY p.name ASC
-    ")->fetchAll(PDO::FETCH_ASSOC);
-
-    // Ambil semua harga produk sekaligus
-    $priceRows = $db->query("
-        SELECT pp.product_id, pp.label, pp.min_qty, pp.price_type_id, pp.selling_price
-        FROM product_prices pp
-        ORDER BY pp.product_id, pp.min_qty, pp.price_type_id
-    ")->fetchAll(PDO::FETCH_ASSOC);
-
-    // Kelompokkan harga per produk → per label+min_qty → per price_type_id
-    $allPP = []; // [product_id][label_minqty] = ['label'=>.., 'min_qty'=>.., 'prices'=>[pt_id=>price]]
-    foreach ($priceRows as $r) {
-        $pid  = (int)$r['product_id'];
-        $key  = $r['label'] . '__' . (int)$r['min_qty'];
-        if (!isset($allPP[$pid][$key])) {
-            $allPP[$pid][$key] = [
-                'label'   => $r['label'],
-                'min_qty' => (int)$r['min_qty'],
-                'prices'  => [],
-            ];
-        }
-        $allPP[$pid][$key]['prices'][(int)$r['price_type_id']] = (float)$r['selling_price'];
-    }
-
-    foreach ($prods as $p) {
-        $pid  = (int)$p['id'];
-        $rows = array_values($allPP[$pid] ?? []);
-
-        // Produk tanpa harga → tampilkan 1 baris kosong sebagai template
-        if (empty($rows)) {
-            $rows = [['label' => 'Ecer', 'min_qty' => 1, 'prices' => []]];
-        }
-
-        // Urutkan berdasarkan min_qty
-        usort($rows, fn($a, $b) => $a['min_qty'] <=> $b['min_qty']);
-
-        foreach ($rows as $row) {
-            $line = [
-                $p['sku'],
-                $p['name'],
-                $p['category'] ?? '',
-                // HPP tanpa desimal jika bulat
-                (floor($p['base_price']) == $p['base_price']) ? (int)$p['base_price'] : $p['base_price'],
-                $row['label'],
-                $row['min_qty'],
-            ];
-            foreach ($ptList as $pt) {
-                $ptId = (int)$pt['id'];
-                // Jika ada harga (termasuk 0) → tulis angka; jika tidak ada data → tulis kosong
-                if (array_key_exists($ptId, $row['prices'])) {
-                    $v = $row['prices'][$ptId];
-                    $line[] = (floor($v) == $v) ? (int)$v : $v;
-                } else {
-                    $line[] = '';
-                }
-            }
-            fputcsv($out, $line);
-        }
-    }
-    fclose($out);
-    exit;
+    exportProductPricesCsv($db);
 }
 
 // =============================================
@@ -167,6 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
 
     // Cari indeks kolom wajib
     $skuIdx   = array_search('SKU Induk', $hdrs);
+    $nameIdx  = array_search('Nama Produk', $hdrs);
     $hppIdx   = array_search('HPP', $hdrs);
     $labelIdx = array_search('Label Harga', $hdrs);
     $mqIdx    = array_search('Min. Qty', $hdrs);
@@ -194,6 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
 
     // Siapkan statement
     $stmtFindProd = $db->prepare("SELECT id FROM products WHERE sku = ? LIMIT 1");
+    $stmtFindProdByName = $db->prepare("SELECT id FROM products WHERE name = ? OR name = ? LIMIT 1");
     $stmtUpdateHpp = $db->prepare("UPDATE products SET last_base_price = base_price, base_price = ? WHERE id = ?");
     $stmtUpsertPrice = $db->prepare("
         INSERT INTO product_prices (product_id, label, price_type_id, min_qty, selling_price)
@@ -211,17 +128,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
         $lineNum++;
         $row = array_map('trim', $row);
 
-        // Skip baris kosong
-        if (empty($row[$skuIdx])) continue;
+        $sku      = $row[$skuIdx] ?? '';
+        $prodName = ($nameIdx !== false) ? ($row[$nameIdx] ?? '') : '';
 
-        $sku = $row[$skuIdx];
+        // Skip baris kosong total (tanpa SKU dan tanpa Nama Produk)
+        if ($sku === '' && $prodName === '') continue;
 
-        // Cari produk berdasarkan SKU
-        $stmtFindProd->execute([$sku]);
-        $pid = $stmtFindProd->fetchColumn();
+        // Cari produk berdasarkan SKU, fallback ke Nama Produk jika SKU kosong
+        $pid = false;
+        if ($sku !== '') {
+            $stmtFindProd->execute([$sku]);
+            $pid = $stmtFindProd->fetchColumn();
+        } elseif ($prodName !== '') {
+            $stmtFindProdByName->execute([$prodName, sanitize($prodName)]);
+            $pid = $stmtFindProdByName->fetchColumn();
+        }
         if (!$pid) {
             $cntError++;
-            $errLines[] = "Baris {$lineNum}: SKU \"{$sku}\" tidak ditemukan.";
+            $ident = $sku !== '' ? "SKU \"{$sku}\"" : "Produk \"{$prodName}\"";
+            $errLines[] = "Baris {$lineNum}: {$ident} tidak ditemukan.";
             continue;
         }
 

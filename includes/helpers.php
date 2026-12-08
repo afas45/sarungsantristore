@@ -962,3 +962,108 @@ function verify_csrf($token) {
     return true;
 }
 
+/**
+ * Export semua produk beserta seluruh daftar harga produk ke CSV
+ * Mengambil seluruh produk di tabel products tanpa filter/limit
+ */
+function exportProductPricesCsv(PDO $db) {
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename=harga_produk_' . date('Ymd_His') . '.csv');
+    $out = fopen('php://output', 'w');
+    // BOM untuk Excel agar bisa baca UTF-8
+    fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
+
+    // Urutan: Reseller dulu, Umum kedua, lalu sisanya by id
+    $ptList = $db->query("
+        SELECT id, name FROM price_types
+        ORDER BY CASE WHEN name = 'Reseller' THEN 0 WHEN name = 'Umum' THEN 1 ELSE 2 END, id ASC
+    ")->fetchAll(PDO::FETCH_ASSOC);
+
+    // Header baris
+    $hdrRow = ['SKU Induk', 'Nama Produk', 'Kategori', 'HPP', 'Label Harga', 'Min. Qty'];
+    foreach ($ptList as $pt) {
+        $ptName = htmlspecialchars_decode((string)$pt['name'], ENT_QUOTES);
+        $hdrRow[] = ($ptName === 'Umum') ? 'Harga Umum' : 'Harga ' . $ptName;
+    }
+    fputcsv($out, $hdrRow);
+
+    // Ambil semua produk dari menu produk tanpa terkecuali
+    $prods = $db->query("
+        SELECT p.id, p.sku, p.name, c.name AS category, p.base_price
+        FROM products p
+        LEFT JOIN categories c ON p.category_id = c.id
+        ORDER BY c.name ASC, p.name ASC, p.id ASC
+    ")->fetchAll(PDO::FETCH_ASSOC);
+
+    // Ambil semua harga produk sekaligus
+    $allPP = []; // [product_id][label_minqty] = ['label'=>.., 'min_qty'=>.., 'prices'=>[pt_id=>price]]
+    try {
+        $priceRows = $db->query("
+            SELECT pp.product_id, pp.label, pp.min_qty, pp.price_type_id, pp.selling_price
+            FROM product_prices pp
+            ORDER BY pp.product_id, pp.min_qty, pp.price_type_id
+        ")->fetchAll(PDO::FETCH_ASSOC);
+
+        foreach ($priceRows as $r) {
+            $pid    = (int)$r['product_id'];
+            $minQty = max(1, (int)$r['min_qty']);
+            $label  = ($minQty === 1) ? 'Ecer' : htmlspecialchars_decode((string)$r['label'], ENT_QUOTES);
+            $key    = $label . '__' . $minQty;
+            if (!isset($allPP[$pid][$key])) {
+                $allPP[$pid][$key] = [
+                    'label'   => $label,
+                    'min_qty' => $minQty,
+                    'prices'  => [],
+                ];
+            }
+            $allPP[$pid][$key]['prices'][(int)$r['price_type_id']] = (float)$r['selling_price'];
+        }
+    } catch (PDOException $e) {
+        // Tetap ekspor semua produk walau tabel product_prices belum terisi/tersedia
+    }
+
+    foreach ($prods as $p) {
+        $pid  = (int)$p['id'];
+        $rows = array_values($allPP[$pid] ?? []);
+
+        // Produk tanpa harga → tampilkan 1 baris kosong sebagai template
+        if (empty($rows)) {
+            $rows = [['label' => 'Ecer', 'min_qty' => 1, 'prices' => []]];
+        }
+
+        // Urutkan berdasarkan min_qty
+        usort($rows, fn($a, $b) => $a['min_qty'] <=> $b['min_qty']);
+
+        $basePrice = (float)($p['base_price'] ?? 0);
+        $hppVal    = (floor($basePrice) == $basePrice) ? (int)$basePrice : $basePrice;
+
+        foreach ($rows as $row) {
+            $line = [
+                htmlspecialchars_decode((string)($p['sku'] ?? ''), ENT_QUOTES),
+                htmlspecialchars_decode((string)($p['name'] ?? ''), ENT_QUOTES),
+                htmlspecialchars_decode((string)($p['category'] ?? ''), ENT_QUOTES),
+                $hppVal,
+                $row['label'],
+                $row['min_qty'],
+            ];
+            foreach ($ptList as $pt) {
+                $ptId = (int)$pt['id'];
+                // Jika ada harga (termasuk 0) → tulis angka; jika tidak ada data → tulis kosong
+                if (array_key_exists($ptId, $row['prices'])) {
+                    $v = (float)$row['prices'][$ptId];
+                    $line[] = (floor($v) == $v) ? (int)$v : $v;
+                } else {
+                    $line[] = '';
+                }
+            }
+            fputcsv($out, $line);
+        }
+    }
+    fclose($out);
+    exit;
+}
+

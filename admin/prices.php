@@ -49,6 +49,11 @@ try {
     )");
 } catch (PDOException $e) { /* already exists */ }
 
+// EXPORT SEMUA HARGA PRODUK → CSV
+if (isset($_GET['export'])) {
+    exportProductPricesCsv($db);
+}
+
 
 
 // HANDLE POST
@@ -455,6 +460,10 @@ include INCLUDES_PATH . '/header.php';
         <?php if ($search || $filterCategory): ?>
         <a href="<?= BASE_URL ?>/admin/prices.php" class="btn btn-ghost">✕ Reset</a>
         <?php endif; ?>
+        <a href="?export=1" class="btn btn-outline" style="gap:8px; color:darkred; border-color:darkred;" title="Unduh semua harga produk dari menu produk tanpa terkecuali">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Ekspor Harga (CSV)
+        </a>
     </div>
 </div>
 
