@@ -281,8 +281,8 @@ if (!empty($systemItems)) {
 <aside class="sidebar" id="sidebar">
     <!-- Brand -->
     <div class="sidebar-brand">
-        <div class="sidebar-brand-logo" style="display:flex; align-items:center; justify-content:center; width:42px; height:42px; border-radius:10px; background: rgba(255, 255, 255, 0.06); box-shadow: 0 4px 12px rgba(188, 57, 8, 0.35); flex-shrink:0; overflow:hidden; padding:4px;">
-            <img src="<?= ASSETS_URL ?>/img/sidebar-logo.png" alt="Logo" style="width:100%; height:100%; object-fit:contain;">
+        <div class="sidebar-brand-logo">
+            <img src="<?= ASSETS_URL ?>/img/sidebar-logo.png" alt="Logo">
         </div>
         <div class="sidebar-brand-text">
             <span class="sidebar-brand-name"><?= APP_NAME ?></span>
