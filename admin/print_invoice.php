@@ -152,6 +152,9 @@ $receiptFooter = getSetting('receipt_footer', 'Terima kasih atas kunjungan Anda'
         .mb-4 { margin-bottom: 10px; }
         .dashed-line { border-top: 1px dashed #000; margin: 8px 0; }
         .flex-between { display: flex; justify-content: space-between; align-items: flex-start; }
+        .meta-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; font-size: 10px; margin-bottom: 2px; }
+        .meta-label { text-align: left; white-space: nowrap; flex-shrink: 0; }
+        .meta-value { text-align: right; word-break: break-word; margin-left: auto; }
         <?php else: ?>
         /* A4 STYLES */
         @page { margin: 15mm; size: A4; }
@@ -185,18 +188,30 @@ $receiptFooter = getSetting('receipt_footer', 'Terima kasih atas kunjungan Anda'
     
     <div class="dashed-line"></div>
     
-    <div class="flex-between" style="font-size:10px; margin-bottom:2px;">
-        <span><?= h($sale['invoice_number']) ?></span>
-        <span>Ksr: <?= h($cashierName) ?></span>
+    <div class="meta-row">
+        <span class="meta-label">No. INV :</span>
+        <span class="meta-value"><?= h($sale['invoice_number']) ?></span>
     </div>
-    <div class="flex-between <?= $shipping ? 'mb-2' : 'mb-4' ?>" style="font-size:10px;">
-        <span><?= date('d/m/Y H:i', strtotime($sale['created_at'])) ?></span>
-        <span>Plg: <?= h($shipping ? $shipping['recipient_name'] : $sale['display_customer_name']) ?><?php if (!empty($sale['price_type_name']) && $sale['price_type_name'] !== 'Umum'): ?> [<?= h($sale['price_type_name']) ?>]<?php endif; ?><?php if ($sale['is_member'] && $sale['tier_name']): ?> <span style="font-weight:bold; background:#e0e7ff; padding:0 3px; border-radius:3px;">[<?= h($sale['tier_name']) ?>]</span><?php endif; ?></span>
+    <div class="meta-row">
+        <span class="meta-label">Tgl :</span>
+        <span class="meta-value"><?= date('d/m/Y', strtotime($sale['created_at'])) ?></span>
+    </div>
+    <div class="meta-row">
+        <span class="meta-label">Time :</span>
+        <span class="meta-value"><?= date('H:i', strtotime($sale['created_at'])) ?></span>
+    </div>
+    <div class="meta-row">
+        <span class="meta-label">Kasir :</span>
+        <span class="meta-value"><?= h($cashierName) ?></span>
+    </div>
+    <div class="meta-row <?= ($shipping || $isDropship) ? '' : 'mb-4' ?>">
+        <span class="meta-label">Plg :</span>
+        <span class="meta-value"><?= h($shipping ? $shipping['recipient_name'] : $sale['display_customer_name']) ?><?php if (!empty($sale['price_type_name']) && $sale['price_type_name'] !== 'Umum'): ?> [<?= h($sale['price_type_name']) ?>]<?php endif; ?><?php if ($sale['is_member'] && $sale['tier_name']): ?> <span style="font-weight:bold; background:#e0e7ff; padding:0 3px; border-radius:3px;">[<?= h($sale['tier_name']) ?>]</span><?php endif; ?></span>
     </div>
     <?php if ($isDropship): ?>
-    <div class="flex-between mb-2" style="font-size:10px;">
-        <span>Dropship:</span>
-        <span class="text-right">Ya</span>
+    <div class="meta-row mb-2">
+        <span class="meta-label">Dropship :</span>
+        <span class="meta-value">Ya</span>
     </div>
     <?php endif; ?>
     

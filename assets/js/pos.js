@@ -1724,9 +1724,21 @@ function getReceiptCSS() {
         .receipt-meta-row {
             display: flex;
             justify-content: space-between;
+            align-items: flex-start;
+            gap: 8px;
             font-size: 10px;
             margin-bottom: 2px;
             color: #333;
+        }
+        .receipt-meta-label {
+            text-align: left;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .receipt-meta-value {
+            text-align: right;
+            word-break: break-word;
+            margin-left: auto;
         }
         .receipt-item {
             margin-bottom: 6px;
@@ -1790,9 +1802,12 @@ function getReceiptCSS() {
 
 // Generate label nota thermal classic 58mm
 function generateReceiptPrintHTML(data) {
-    const dateStr = new Date(data.date).toLocaleString('id-ID', {
-        day: '2-digit', month: '2-digit', year: 'numeric',
-        hour: '2-digit', minute: '2-digit'
+    const receiptDate = data.date ? new Date(data.date) : new Date();
+    const tglStr = receiptDate.toLocaleDateString('id-ID', {
+        day: '2-digit', month: '2-digit', year: 'numeric'
+    });
+    const timeStr = receiptDate.toLocaleTimeString('id-ID', {
+        hour: '2-digit', minute: '2-digit', hour12: false
     }).replace(/\./g, ':');
 
     const logoHtml = data.store_logo
@@ -1850,7 +1865,9 @@ function generateReceiptPrintHTML(data) {
             #receiptPrint .receipt-store-name { font-weight: bold; font-size: 13px; margin-bottom: 2px; color: #002244; }
             #receiptPrint .receipt-store-contact { font-size: 10px; color: #555; }
             #receiptPrint .receipt-divider { border: none; border-top: 1px dashed #ccc; margin: 6px 0; }
-            #receiptPrint .receipt-meta-row { display: flex; justify-content: space-between; font-size: 10px; margin-bottom: 2px; color: #333; }
+            #receiptPrint .receipt-meta-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; font-size: 10px; margin-bottom: 2px; color: #333; }
+            #receiptPrint .receipt-meta-label { text-align: left; white-space: nowrap; flex-shrink: 0; }
+            #receiptPrint .receipt-meta-value { text-align: right; word-break: break-word; margin-left: auto; }
             #receiptPrint .receipt-item { margin-bottom: 6px; text-align: left; }
             #receiptPrint .receipt-item-name { font-size: 11px; word-break: break-word; margin-bottom: 2px; color: #222; }
             #receiptPrint .receipt-item-details { display: flex; justify-content: space-between; font-size: 10px; color: #555; }
@@ -1872,12 +1889,24 @@ function generateReceiptPrintHTML(data) {
             <hr class="receipt-divider">
             
             <div class="receipt-meta-row">
-                <span>${data.invoice_number || '-'}</span>
-                <span>Ksr: ${cashier}</span>
+                <span class="receipt-meta-label">No. INV :</span>
+                <span class="receipt-meta-value">${escHtml(data.invoice_number || '-')}</span>
             </div>
             <div class="receipt-meta-row">
-                <span>${dateStr}</span>
-                <span>Plg: ${customer}${data.price_type_name && data.price_type_name !== 'Umum' ? ` [${escHtml(data.price_type_name)}]` : ''}${data.tier_name ? ` <span style="font-weight:700; background:#e0e7ff; color:#3730a3; padding:1px 4px; border-radius:3px;">[${escHtml(data.tier_name)}]</span>` : ''}</span>
+                <span class="receipt-meta-label">Tgl :</span>
+                <span class="receipt-meta-value">${tglStr}</span>
+            </div>
+            <div class="receipt-meta-row">
+                <span class="receipt-meta-label">Time :</span>
+                <span class="receipt-meta-value">${timeStr}</span>
+            </div>
+            <div class="receipt-meta-row">
+                <span class="receipt-meta-label">Kasir :</span>
+                <span class="receipt-meta-value">${cashier}</span>
+            </div>
+            <div class="receipt-meta-row">
+                <span class="receipt-meta-label">Plg :</span>
+                <span class="receipt-meta-value">${customer}${data.price_type_name && data.price_type_name !== 'Umum' ? ` [${escHtml(data.price_type_name)}]` : ''}${data.tier_name ? ` <span style="font-weight:700; background:#e0e7ff; color:#3730a3; padding:1px 4px; border-radius:3px;">[${escHtml(data.tier_name)}]</span>` : ''}</span>
             </div>
             
             <hr class="receipt-divider">

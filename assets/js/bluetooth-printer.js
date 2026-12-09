@@ -155,17 +155,19 @@ class BluetoothPrinter {
         
         // Info Transaksi
         push(CMD_ALIGN_LEFT);
-        formatRowLn(data.invoice_number || '-', "Ksr: " + (data.cashier_name || '-'));
-        
-        let dateStr = "";
-        if (data.date) {
-            let d = new Date(data.date);
-            dateStr = d.toLocaleString('id-ID', {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'}).replace(/\./g, ':');
-        }
-        let custStr = data.customer_name ? "Plg: " + data.customer_name : "";
+        formatRowLn("No. INV :", data.invoice_number || "-");
+
+        let d = data.date ? new Date(data.date) : new Date();
+        let tglStr = d.toLocaleDateString('id-ID', {day:'2-digit', month:'2-digit', year:'numeric'});
+        let timeStr = d.toLocaleTimeString('id-ID', {hour:'2-digit', minute:'2-digit', hour12:false}).replace(/\./g, ':');
+        formatRowLn("Tgl :", tglStr);
+        formatRowLn("Time :", timeStr);
+        formatRowLn("Kasir :", data.cashier_name || "-");
+
+        let custStr = data.customer_name || "Umum";
         if (data.price_type_name && data.price_type_name !== 'Umum') custStr += " [" + data.price_type_name + "]";
         if (data.tier_name) custStr += " [" + data.tier_name + "]";
-        formatRowLn(dateStr, custStr);
+        formatRowLn("Plg :", custStr);
         lineDashed();
         
         // Items
