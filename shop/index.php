@@ -64,12 +64,16 @@ $categories = $stmtCat->fetchAll();
 // Determine price type based on login session
 // $priceType already set above
 
+$soldProductSql = shopSoldQtySubquery('product');
+$soldVarSql     = shopSoldQtySubquery('variation');
+
 // Fetch featured products
 $featuredProducts = $db->query("
     SELECT
         p.id, p.name, p.image AS prod_image, p.image2 AS prod_image2, p.is_featured, p.created_at, p.discount_percent,
         c.name AS category_name,
         (SELECT SUM(stock_qty) FROM product_variations WHERE product_id = p.id AND is_active = 1) AS stock_qty,
+        {$soldProductSql} AS sold_qty,
         COALESCE(
             (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = '$priceType' LIMIT 1),
             (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = 'Umum' LIMIT 1),
@@ -91,6 +95,7 @@ $latestProducts = $db->query("
         p.id, p.name, p.category_id, p.image AS prod_image, p.image2 AS prod_image2, p.created_at, p.discount_percent,
         c.name AS category_name,
         (SELECT SUM(stock_qty) FROM product_variations WHERE product_id = p.id AND is_active = 1) AS stock_qty,
+        {$soldProductSql} AS sold_qty,
         COALESCE(
             (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = '$priceType' LIMIT 1),
             (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = 'Umum' LIMIT 1),
@@ -118,7 +123,7 @@ $bestSellingProducts = $db->query("
             p.base_price
         ) AS price,
         (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = 'Umum' LIMIT 1) AS umum_price,
-        (SELECT COALESCE(SUM(sd.qty), 0) FROM sale_details sd WHERE sd.product_variation_id = pv.id) AS sold_qty
+        {$soldVarSql} AS sold_qty
     FROM product_variations pv
     JOIN products p ON pv.product_id = p.id
     LEFT JOIN categories c ON p.category_id = c.id
@@ -973,6 +978,7 @@ function getCategoryIcon($name) {
                                     <?php endif; ?>
                                     <span><?= formatRupiah($finalPrice) ?></span>
                                 </div>
+                                <?= renderShopStockSoldHtml($prod['stock_qty'] ?? 0, $prod['sold_qty'] ?? 0) ?>
                             </div>
                         </a>
                     <?php endforeach; ?>
@@ -1078,7 +1084,7 @@ function getCategoryIcon($name) {
                                         <?= formatRupiah($finalPrice) ?>
                                     </span>
                                 </div>
-                                <div class="product-stock">Stok: <?= $prod['stock_qty'] ?></div>
+                                <?= renderShopStockSoldHtml($prod['stock_qty'] ?? 0, $prod['sold_qty'] ?? 0) ?>
                             </div>
                         </a>
                     <?php endforeach; ?>
@@ -1168,6 +1174,7 @@ function getCategoryIcon($name) {
                                     <?= formatRupiah($finalPrice) ?>
                                 </span>
                             </div>
+                            <?= renderShopStockSoldHtml($prod['stock_qty'] ?? 0, $prod['sold_qty'] ?? 0) ?>
                         </div>
                     </a>
                 <?php endforeach; ?>

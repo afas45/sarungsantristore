@@ -36,8 +36,9 @@ if (!$product || ($product['online_visibility'] ?? 'show') === 'hide') {
     redirect(BASE_URL . '/shop/index.php');
 }
 
-// Fetch variations
-$stmt = $db->prepare("SELECT * FROM product_variations WHERE product_id = ? AND is_active = 1 ORDER BY id");
+// Fetch variations with sold qty
+$soldVarSql = shopSoldQtySubquery('variation');
+$stmt = $db->prepare("SELECT pv.*, {$soldVarSql} AS sold_qty FROM product_variations pv WHERE pv.product_id = ? AND pv.is_active = 1 ORDER BY pv.id");
 $stmt->execute([$productId]);
 $variations = $stmt->fetchAll();
 
@@ -326,8 +327,14 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
                                     <?php endif; ?>
                                 <?php endif; ?>
                                 
-                                <div style="font-size: 0.875rem; color: <?= $v['stock_qty'] > 0 ? 'var(--success)' : 'var(--danger)' ?>; margin-bottom: 16px;">
-                                    Stok: <?= $v['stock_qty'] ?>
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size: 0.875rem; margin-bottom: 16px;">
+                                    <span style="color: <?= $v['stock_qty'] > 0 ? 'var(--success)' : 'var(--danger)' ?>; font-weight: 600;">
+                                        Stok : <?= number_format((int)$v['stock_qty'], 0, ',', '.') ?>
+                                    </span>
+                                    <span style="color: var(--gray-400);">|</span>
+                                    <span style="color: var(--gray-600); font-weight: 500;">
+                                        <strong><?= number_format((int)($v['sold_qty'] ?? 0), 0, ',', '.') ?></strong> Terjual
+                                    </span>
                                 </div>
                             </div>
                         <?php endforeach; ?>

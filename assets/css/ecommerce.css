@@ -469,6 +469,33 @@
     line-height: 1.2;
 }
 
+.shop-product-card .product-stock.product-meta-stats {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+    margin-top: 2px;
+    padding-top: 0;
+    border-top: none;
+    font-size: 0.72rem;
+    color: #64748b;
+    line-height: 1.2;
+}
+
+.shop-product-card .product-stock.product-meta-stats .stock-sold-sep {
+    color: #cbd5e1;
+}
+
+.shop-product-card .product-stock.product-meta-stats strong {
+    color: #334155;
+    font-weight: 700;
+}
+
+.shop-product-card .product-stock.product-meta-stats .stock-empty strong {
+    color: #dc2626;
+}
+
 /* === Category Grid (horizontal scroll) === */
 .category-grid {
     display: flex;
@@ -1063,6 +1090,13 @@
 
     .shop-product-card .product-details {
         padding: 7px 9px 8px;
+    }
+
+    .shop-product-card .product-stock.product-meta-stats {
+        font-size: 0.675rem;
+        gap: 2px 5px;
+        margin-top: 2px;
+        padding-top: 0;
     }
 
     /* Hero Banner compact */

@@ -190,8 +190,9 @@ $order  = strtoupper(sanitize($_GET['order'] ?? 'ASC'));
 if (!in_array($order, ['ASC', 'DESC'])) $order = 'ASC';
 
 $allowedSorts = [
-    'sku'  => 'p.sku',
-    'name' => 'p.name',
+    'sku'        => 'p.sku',
+    'name'       => 'p.name',
+    'base_price' => 'p.base_price',
 ];
 
 $orderBy = 'c.name ASC, p.name ASC';
@@ -239,7 +240,17 @@ if (!empty($productIds)) {
     $allPStmt = $db->prepare("
         SELECT pp.*, pt.name as price_type FROM product_prices pp
         JOIN price_types pt ON pp.price_type_id = pt.id
-        WHERE pp.product_id IN ($inQ) ORDER BY pp.min_qty ASC
+        WHERE pp.product_id IN ($inQ)
+        ORDER BY pt.name ASC,
+            CASE
+                WHEN LOWER(pp.label) IN ('ecer', 'eceran') THEN 1
+                WHEN LOWER(pp.label) = 'grosir1' THEN 2
+                WHEN LOWER(pp.label) = 'grosir2' THEN 3
+                WHEN LOWER(pp.label) = 'partai' THEN 4
+                ELSE 5
+            END ASC,
+            pp.min_qty ASC,
+            pp.label ASC
     ");
     $allPStmt->execute($productIds);
     foreach ($allPStmt->fetchAll() as $pr) {
@@ -507,7 +518,11 @@ $renderSortIcon = function($col, $type = 'alpha') use ($sortBy, $order) {
                             Produk <?= $renderSortIcon('name', 'alpha') ?>
                         </a>
                     </th>
-                    <th style="width:1%; white-space:nowrap; text-align:right;">HPP / Modal</th>
+                    <th style="width:1%; white-space:nowrap; text-align:right;">
+                        <a href="?sort_by=base_price&order=<?= ($sortBy === 'base_price' && $order === 'ASC') ? 'desc' : 'asc' ?><?= $search ? '&search='.urlencode($search) : '' ?><?= $filterCategory ? '&category='.(int)$filterCategory : '' ?>" style="color:inherit; text-decoration:none; display:inline-flex; align-items:center; justify-content:flex-end;">
+                            HPP / Modal <?= $renderSortIcon('base_price', 'numeric') ?>
+                        </a>
+                    </th>
                     <?php foreach (PRICE_COLS as $colKey => $col): ?>
                     <th class="col-price" style="width:1%; white-space:nowrap;">
                         <div style="display:flex; flex-direction:column; align-items:center; gap:4px; color:<?= $col['color'] ?>;">
@@ -720,7 +735,20 @@ $renderSortIcon = function($col, $type = 'alpha') use ($sortBy, $order) {
 </datalist>
 
 <script>
-const priceTypes  = <?= json_encode($priceTypes) ?>;
+const priceTypes = <?= json_encode($priceTypes) ?>.slice().sort((a, b) =>
+    String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' })
+);
+const LABEL_ORDER = {
+    'ecer': 1,
+    'eceran': 1,
+    'grosir1': 2,
+    'grosir2': 3,
+    'partai': 4
+};
+function getLabelOrder(label) {
+    const key = String(label || '').trim().toLowerCase();
+    return LABEL_ORDER[key] || 5;
+}
 let modalHpp      = 0;
 let priceRowIndex = 0;
 
@@ -760,14 +788,29 @@ function openEditModal(data) {
     container.innerHTML = '';
 
     if (data.prices && data.prices.length > 0) {
-        data.prices.forEach(p => addPriceRow(p));
+        const sortedPrices = [...data.prices].sort((a, b) => {
+            const ptA = String(a.price_type || '').toLowerCase();
+            const ptB = String(b.price_type || '').toLowerCase();
+            if (ptA !== ptB) return ptA.localeCompare(ptB, 'id');
+
+            const lblA = getLabelOrder(a.label);
+            const lblB = getLabelOrder(b.label);
+            if (lblA !== lblB) return lblA - lblB;
+
+            const qtyDiff = (parseInt(a.min_qty, 10) || 1) - (parseInt(b.min_qty, 10) || 1);
+            if (qtyDiff !== 0) return qtyDiff;
+
+            return String(a.label || '').localeCompare(String(b.label || ''), 'id');
+        });
+        sortedPrices.forEach(p => addPriceRow(p));
     } else {
-        // Default rows
+        // Default rows dengan urutan label tetap dan Tipe Pelanggan pertama (A-Z)
+        const defaultPtId = priceTypes[0]?.id || 1;
         [
-            {label: 'Ecer',   price_type_id: 1, min_qty: 1, selling_price: ''},
-            {label: 'Grosir1', price_type_id: 1, min_qty: 10, selling_price: ''},
-            {label: 'Grosir2', price_type_id: 1, min_qty: 20, selling_price: ''},
-            {label: 'Partai',   price_type_id: 1, min_qty: 50, selling_price: ''},
+            {label: 'Ecer',    price_type_id: defaultPtId, min_qty: 1,  selling_price: ''},
+            {label: 'Grosir1', price_type_id: defaultPtId, min_qty: 10, selling_price: ''},
+            {label: 'Grosir2', price_type_id: defaultPtId, min_qty: 20, selling_price: ''},
+            {label: 'Partai',  price_type_id: defaultPtId, min_qty: 50, selling_price: ''},
         ].forEach(p => addPriceRow(p));
     }
     openModal('modalEditPrice');

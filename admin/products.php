@@ -17,6 +17,29 @@ $breadcrumbs = [['label' => 'Produk']];
 // =============================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
+
+    if ($action === 'toggle_status') {
+        header('Content-Type: application/json; charset=utf-8');
+        $id = (int)($_POST['id'] ?? 0);
+        $isActive = !empty($_POST['is_active']) ? 1 : 0;
+
+        if ($id <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'ID produk tidak valid.']);
+            exit;
+        }
+
+        try {
+            $stmt = $db->prepare("UPDATE products SET is_active = ? WHERE id = ?");
+            $stmt->execute([$isActive, $id]);
+            logActivity('Edit', 'Produk', "Status Produk ID {$id}: " . ($isActive ? 'Aktif' : 'Nonaktif'));
+            echo json_encode(['success' => true, 'is_active' => $isActive]);
+        } catch (PDOException $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Gagal mengubah status produk.']);
+        }
+        exit;
+    }
     
     if ($action === 'add' || $action === 'edit') {
         $sku = sanitize($_POST['sku'] ?? '');
@@ -205,6 +228,7 @@ $allowedSorts = [
     'name' => 'p.name',
     'sku' => 'p.sku',
     'category' => 'category_name',
+    'base_price' => 'p.base_price',
     'stock' => 'total_stock'
 ];
 
@@ -335,7 +359,11 @@ include INCLUDES_PATH . '/header.php';
                                 Kategori <?= $renderSortIcon('category', 'alpha') ?>
                             </a>
                         </th>
-                        <th style="width:120px;">HPP (Modal)</th>
+                        <th style="width:120px;">
+                            <a href="?sort_by=base_price&order=<?= ($sortBy === 'base_price' && $order === 'ASC') ? 'desc' : 'asc' ?><?= $search ? '&search='.urlencode($search) : '' ?><?= $filterCategory ? '&category='.(int)$filterCategory : '' ?>" style="color:inherit; text-decoration:none; display:inline-flex; align-items:center;">
+                                HPP (Modal) <?= $renderSortIcon('base_price', 'numeric') ?>
+                            </a>
+                        </th>
                         <th style="width:120px;">Harga Jual</th>
                         <th style="width:100px;">
                             <a href="?sort_by=stock&order=<?= ($sortBy === 'stock' && $order === 'ASC') ? 'desc' : 'asc' ?><?= $search ? '&search='.urlencode($search) : '' ?><?= $filterCategory ? '&category='.(int)$filterCategory : '' ?>" style="color:inherit; text-decoration:none; display:inline-flex; align-items:center;">
@@ -422,14 +450,18 @@ include INCLUDES_PATH . '/header.php';
                                     <span class="<?= $stockClass ?>"><?= formatNumber($totalStock) ?> pcs</span>
                                 </td>
                                 <td>
-                                    <?php if ($prod['is_active']): ?>
-                                        <span class="badge badge-success">Aktif</span>
-                                    <?php else: ?>
-                                        <span class="badge badge-gray">Nonaktif</span>
-                                    <?php endif; ?>
-                                    <?php if ($prod['is_featured']): ?>
-                                        <span class="badge badge-gold">⭐</span>
-                                    <?php endif; ?>
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <label class="form-switch" title="<?= $prod['is_active'] ? 'Klik untuk nonaktifkan' : 'Klik untuk aktifkan' ?>" style="margin:0; flex-shrink:0;">
+                                            <input type="checkbox" id="prod-status-toggle-<?= (int)$prod['id'] ?>" <?= $prod['is_active'] ? 'checked' : '' ?> onchange="toggleProductStatus(<?= (int)$prod['id'] ?>, this)">
+                                            <span class="slider"></span>
+                                        </label>
+                                        <span id="prod-status-label-<?= (int)$prod['id'] ?>" class="badge <?= $prod['is_active'] ? 'badge-success' : 'badge-gray' ?>" style="font-size:0.7rem;">
+                                            <?= $prod['is_active'] ? 'Aktif' : 'Nonaktif' ?>
+                                        </span>
+                                        <?php if ($prod['is_featured']): ?>
+                                            <span class="badge badge-gold" title="Produk Unggulan">⭐</span>
+                                        <?php endif; ?>
+                                    </div>
                                 </td>
                                 <td>
                                     <div class="actions" style="gap:4px;">
@@ -614,7 +646,9 @@ function editProduct(prod) {
         ? new Intl.NumberFormat('id-ID').format(Math.round(basePriceNum))
         : '0';
     document.getElementById('productDesc').value = prod.description || '';
-    document.getElementById('productActive').checked = prod.is_active == 1;
+    const toggleEl = document.getElementById('prod-status-toggle-' + prod.id);
+    const currentActive = toggleEl ? (toggleEl.checked ? 1 : 0) : prod.is_active;
+    document.getElementById('productActive').checked = currentActive == 1;
     document.getElementById('productFeatured').checked = prod.is_featured == 1;
     document.getElementById('productBestSeller').checked = prod.is_best_seller == 1;
     document.getElementById('productOnline').checked = (prod.online_visibility || 'show') === 'show';
@@ -644,6 +678,49 @@ function previewImg(input, previewId) {
 
 // Init Rupiah input formatting
 initRupiahInput('.rupiah-input');
+
+async function toggleProductStatus(productId, checkbox) {
+    const newState = checkbox.checked ? 1 : 0;
+    const labelEl = document.getElementById('prod-status-label-' + productId);
+    const switchLabel = checkbox.closest('label.form-switch');
+
+    checkbox.disabled = true;
+    try {
+        const formData = new FormData();
+        formData.append('action', 'toggle_status');
+        formData.append('id', productId);
+        formData.append('is_active', newState);
+
+        const res = await fetch(window.location.pathname, {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            throw new Error(data.message || 'Gagal mengubah status produk.');
+        }
+
+        if (labelEl) {
+            labelEl.textContent = newState ? 'Aktif' : 'Nonaktif';
+            labelEl.className = 'badge ' + (newState ? 'badge-success' : 'badge-gray');
+        }
+        if (switchLabel) {
+            switchLabel.title = newState ? 'Klik untuk nonaktifkan' : 'Klik untuk aktifkan';
+        }
+        if (typeof showToast === 'function') {
+            showToast(newState ? 'Produk diaktifkan.' : 'Produk dinonaktifkan.', 'success', 2500);
+        }
+    } catch (err) {
+        checkbox.checked = !checkbox.checked;
+        if (typeof showToast === 'function') {
+            showToast(err.message || 'Gagal memperbarui status.', 'error');
+        } else {
+            alert(err.message || 'Gagal memperbarui status.');
+        }
+    } finally {
+        checkbox.disabled = false;
+    }
+}
 </script>
 
 <?php include INCLUDES_PATH . '/footer.php'; ?>

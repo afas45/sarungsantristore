@@ -1067,3 +1067,33 @@ function exportProductPricesCsv(PDO $db) {
     exit;
 }
 
+/**
+ * Subquery SQL untuk menghitung jumlah stok terjual bersih di e-commerce
+ * (hanya transaksi valid selain Pending/Cancelled, dikurangi retur jika ada)
+ */
+function shopSoldQtySubquery($scope = 'variation') {
+    $validStatuses = "'Paid','Debt','Confirmed','Processing','Ready','Shipped','Completed'";
+    $netExpr = "GREATEST(0, COALESCE(SUM(sd.qty - COALESCE(rd_agg.qty_returned, 0)), 0))";
+    $retJoin = "LEFT JOIN (SELECT sale_detail_id, SUM(qty_returned) AS qty_returned FROM return_details GROUP BY sale_detail_id) rd_agg ON rd_agg.sale_detail_id = sd.id";
+
+    if ($scope === 'product') {
+        return "(SELECT {$netExpr} FROM sale_details sd JOIN product_variations pv_sold ON sd.product_variation_id = pv_sold.id JOIN sales s ON sd.sale_id = s.id {$retJoin} WHERE pv_sold.product_id = p.id AND s.status IN ({$validStatuses}))";
+    }
+
+    return "(SELECT {$netExpr} FROM sale_details sd JOIN sales s ON sd.sale_id = s.id {$retJoin} WHERE sd.product_variation_id = pv.id AND s.status IN ({$validStatuses}))";
+}
+
+/**
+ * Render baris info stok & terjual pada kartu produk e-commerce
+ */
+function renderShopStockSoldHtml($stockQty, $soldQty) {
+    $stock = max(0, (int)($stockQty ?? 0));
+    $sold  = max(0, (int)($soldQty ?? 0));
+    $emptyClass = $stock <= 0 ? ' class="stock-empty"' : '';
+    return '<div class="product-stock product-meta-stats">'
+        . '<span' . $emptyClass . '>Stok : <strong>' . number_format($stock, 0, ',', '.') . '</strong></span>'
+        . '<span class="stock-sold-sep">|</span>'
+        . '<span><strong>' . number_format($sold, 0, ',', '.') . '</strong> Terjual</span>'
+        . '</div>';
+}
+
