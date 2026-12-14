@@ -10,7 +10,7 @@ $storeName = 'SarungSantriStore';
 $search = sanitize($_GET['search'] ?? '');
 $catId = (int)($_GET['category'] ?? 0);
 $page = max(1, (int)($_GET['page'] ?? 1));
-$sort = sanitize($_GET['sort'] ?? 'newest');
+$sort = sanitize($_GET['sort'] ?? 'price_asc');
 
 // Determine price type based on login session
 $priceType = $_SESSION['price_type_name'] ?? 'Umum';
@@ -66,17 +66,18 @@ $where .= " AND EXISTS (
 )";
 
 switch ($sort) {
-    case 'price_asc':
-        $orderBy = 'price ASC';
-        break;
     case 'price_desc':
-        $orderBy = 'price DESC';
+        $orderBy = 'price DESC, p.created_at DESC';
         break;
     case 'name':
-        $orderBy = 'p.name ASC';
+        $orderBy = 'p.name ASC, price ASC';
         break;
-    default:
+    case 'newest':
         $orderBy = 'p.created_at DESC';
+        break;
+    case 'price_asc':
+    default:
+        $orderBy = 'price ASC, p.created_at DESC';
         break;
 }
 
@@ -192,10 +193,10 @@ $showSearch  = true;
                 </div>
                 <div style="flex-shrink: 0;">
                     <select onchange="window.location.href='?search=<?= urlencode($search) ?>&category=<?= $catId ?><?= $isDiscount ? '&discount=1' : '' ?>&sort='+this.value" style="padding:8px 12px;border:1px solid var(--border-color);border-radius:8px;font-size:0.8125rem;font-family:var(--font-primary);">
-                        <option value="newest" <?= $sort==='newest'?'selected':'' ?>>Terbaru</option>
-                        <option value="name" <?= $sort==='name'?'selected':'' ?>>Nama A-Z</option>
                         <option value="price_asc" <?= $sort==='price_asc'?'selected':'' ?>>Harga Terendah</option>
                         <option value="price_desc" <?= $sort==='price_desc'?'selected':'' ?>>Harga Tertinggi</option>
+                        <option value="newest" <?= $sort==='newest'?'selected':'' ?>>Terbaru</option>
+                        <option value="name" <?= $sort==='name'?'selected':'' ?>>Nama A-Z</option>
                     </select>
                 </div>
             </div>
