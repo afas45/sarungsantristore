@@ -214,17 +214,26 @@ function getCategoryIcon($name) {
                     box-shadow: 0 4px 20px rgba(0,0,0,0.06);
                 }
 
-                /* Feature Bar - Clean Elevated Cards */
+                /* Feature Bar - Clean Elevated 1-Row Slide */
                 .feature-bar {
                     display: flex;
+                    flex-wrap: nowrap;
                     gap: 12px;
                     margin: 20px 0 28px;
                     background: transparent;
                     border: none;
-                    padding: 0;
+                    padding: 2px 2px 6px;
+                    overflow-x: auto;
+                    scrollbar-width: none;
+                    scroll-snap-type: x mandatory;
+                    -webkit-overflow-scrolling: touch;
+                }
+                .feature-bar::-webkit-scrollbar {
+                    display: none;
                 }
                 .feature-bar-item {
-                    flex: 1;
+                    flex: 1 1 0;
+                    min-width: 215px;
                     display: flex;
                     align-items: center;
                     gap: 12px;
@@ -234,6 +243,7 @@ function getCategoryIcon($name) {
                     border-radius: 14px;
                     box-shadow: 0 2px 10px rgba(0,0,0,0.03);
                     transition: all 0.25s ease;
+                    scroll-snap-align: start;
                 }
                 .feature-bar-item:hover {
                     transform: translateY(-2px);
@@ -697,30 +707,38 @@ function getCategoryIcon($name) {
                 /* Responsive Mobile Rules */
                 @media (max-width: 640px) {
                     .feature-bar {
-                        display: grid !important;
-                        grid-template-columns: 1fr 1fr !important;
-                        gap: 8px !important;
+                        display: flex !important;
+                        flex-wrap: nowrap !important;
+                        overflow-x: auto !important;
+                        gap: 10px !important;
                         margin: 14px 0 20px !important;
+                        padding: 2px 2px 6px !important;
+                        scroll-snap-type: x mandatory;
+                        -webkit-overflow-scrolling: touch;
                     }
                     .feature-bar-item {
-                        padding: 10px 12px !important;
+                        flex: 0 0 74% !important;
+                        min-width: 210px !important;
+                        max-width: 260px !important;
+                        padding: 11px 13px !important;
                         border-radius: 12px !important;
-                        gap: 8px !important;
+                        gap: 10px !important;
+                        scroll-snap-align: start;
                     }
                     .feature-bar-icon-wrap {
-                        width: 34px !important;
-                        height: 34px !important;
-                        border-radius: 8px !important;
+                        width: 36px !important;
+                        height: 36px !important;
+                        border-radius: 9px !important;
                     }
                     .feature-bar-icon-wrap svg {
                         width: 18px !important;
                         height: 18px !important;
                     }
                     .feature-bar-item strong {
-                        font-size: 0.72rem !important;
+                        font-size: 0.78rem !important;
                     }
                     .feature-bar-item span {
-                        font-size: 0.62rem !important;
+                        font-size: 0.68rem !important;
                     }
                     .promo-banners { grid-template-columns: 1fr; gap: 12px; }
                     .cat-circle-img { width: 60px; height: 60px; }
@@ -787,7 +805,7 @@ function getCategoryIcon($name) {
             </div>
 
             <!-- Feature Bar -->
-            <div class="feature-bar">
+            <div class="feature-bar" id="featureBarSlider">
                 <div class="feature-bar-item">
                     <div class="feature-bar-icon-wrap">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="1" y="3" width="15" height="13" rx="1"/><path d="m16 8 4 1 3 3v5h-7"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
@@ -1377,6 +1395,47 @@ function getCategoryIcon($name) {
             });
             
             startSlideShow();
+        });
+
+        // Auto-slide horizontal 1 baris untuk Feature Bar (Gratis Ongkos Kirim, dll) saat overflow
+        document.addEventListener('DOMContentLoaded', function() {
+            const featureBar = document.getElementById('featureBarSlider');
+            if (!featureBar) return;
+
+            let featureTimer = null;
+            let isPaused = false;
+
+            const stepSlide = () => {
+                if (isPaused) return;
+                if (featureBar.scrollWidth <= featureBar.clientWidth + 4) return;
+
+                const firstCard = featureBar.querySelector('.feature-bar-item');
+                const stepWidth = firstCard ? (firstCard.offsetWidth + 10) : 220;
+                const maxScroll = featureBar.scrollWidth - featureBar.clientWidth;
+
+                if (featureBar.scrollLeft >= maxScroll - 8) {
+                    featureBar.scrollTo({ left: 0, behavior: 'smooth' });
+                } else {
+                    featureBar.scrollBy({ left: stepWidth, behavior: 'smooth' });
+                }
+            };
+
+            const startAuto = () => {
+                if (featureTimer) clearInterval(featureTimer);
+                featureTimer = setInterval(stepSlide, 3500);
+            };
+            const pauseAuto = () => { isPaused = true; };
+            const resumeAuto = () => {
+                isPaused = false;
+                startAuto();
+            };
+
+            featureBar.addEventListener('touchstart', pauseAuto, { passive: true });
+            featureBar.addEventListener('touchend', () => setTimeout(resumeAuto, 2500), { passive: true });
+            featureBar.addEventListener('mouseenter', pauseAuto);
+            featureBar.addEventListener('mouseleave', resumeAuto);
+
+            startAuto();
         });
     </script>
     <script>
