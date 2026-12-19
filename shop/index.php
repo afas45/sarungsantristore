@@ -686,7 +686,7 @@ function getCategoryIcon($name) {
                 .shop-product-card .product-price span {
                     font-size: 1.05rem;
                     font-weight: 800;
-                    color: #0f766e !important;
+                    color: #ea580c !important;
                 }
                 .shop-product-card .product-stock {
                     font-size: 0.6875rem;
@@ -958,9 +958,8 @@ function getCategoryIcon($name) {
                                 <div style="font-size: 0.75rem; color: #9ca3af; text-decoration: line-through;">
                                     <?= formatRupiah($origPrice) ?>
                                 </div>
-                                <span style="color:var(--danger); font-weight:800;"><?= formatRupiah($finalPrice) ?></span>
+                                <span style="color:#ea580c; font-weight:800;"><?= formatRupiah($finalPrice) ?></span>
                             </div>
-                            <?= renderShopStockSoldHtml($prod['stock_qty'] ?? 0, $prod['sold_qty'] ?? 0) ?>
                         </div>
                     </a>
                     <?php endforeach; ?>
@@ -1132,7 +1131,6 @@ function getCategoryIcon($name) {
                                     <?php endif; ?>
                                     <span><?= formatRupiah($finalPrice) ?></span>
                                 </div>
-                                <?= renderShopStockSoldHtml($prod['stock_qty'] ?? 0, $prod['sold_qty'] ?? 0) ?>
                             </div>
                         </a>
                     <?php endforeach; ?>
@@ -1234,11 +1232,10 @@ function getCategoryIcon($name) {
                                     <?php elseif (isset($prod['umum_price']) && $prod['umum_price'] > $prod['price']): ?>
                                         <div style="font-size: 0.8rem; color: #9ca3af; text-decoration: line-through;"><?= formatRupiah($prod['umum_price']) ?></div>
                                     <?php endif; ?>
-                                    <span style="<?= $hasDiscount ? 'color:var(--danger); font-weight:800;' : '' ?>">
+                                    <span style="<?= $hasDiscount ? 'color:#ea580c; font-weight:800;' : '' ?>">
                                         <?= formatRupiah($finalPrice) ?>
                                     </span>
                                 </div>
-                                <?= renderShopStockSoldHtml($prod['stock_qty'] ?? 0, $prod['sold_qty'] ?? 0) ?>
                             </div>
                         </a>
                     <?php endforeach; ?>
@@ -1324,11 +1321,10 @@ function getCategoryIcon($name) {
                                 <?php elseif (isset($prod['umum_price']) && $prod['umum_price'] > $prod['price']): ?>
                                     <div style="font-size: 0.8rem; color: #9ca3af; text-decoration: line-through;"><?= formatRupiah($prod['umum_price']) ?></div>
                                 <?php endif; ?>
-                                <span style="<?= $hasDiscount ? 'color:var(--danger); font-weight:800;' : '' ?>">
+                                <span style="<?= $hasDiscount ? 'color:#ea580c; font-weight:800;' : '' ?>">
                                     <?= formatRupiah($finalPrice) ?>
                                 </span>
                             </div>
-                            <?= renderShopStockSoldHtml($prod['stock_qty'] ?? 0, $prod['sold_qty'] ?? 0) ?>
                         </div>
                     </a>
                 <?php endforeach; ?>

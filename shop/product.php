@@ -286,7 +286,7 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
         .tier-card-total {
             font-size: 1rem;
             font-weight: 800;
-            color: var(--gray-900);
+            color: #ea580c;
             white-space: nowrap;
         }
         .tier-card-strike {
@@ -624,7 +624,7 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
                                     </div>
                                 <?php endif; ?>
                                 <?php if (!empty($v['tiers'])): ?>
-                                    <div style="font-size: 1.75rem; font-weight: 800; color: <?= $hasPromo ? 'var(--danger)' : 'var(--primary-700)' ?>; margin-bottom: 10px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+                                    <div style="font-size: 1.75rem; font-weight: 800; color: #ea580c; margin-bottom: 10px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;">
                                         <?php if ($hasPromo): ?>
                                             <span style="font-size: 1.125rem; font-weight: 500; color: #9ca3af; text-decoration: line-through;" id="activeStrikePrice-<?= $v['id'] ?>">
                                                 <?= formatRupiah($baseTierPrice) ?>

@@ -464,7 +464,7 @@ $showSearch  = true;
                                     <?php elseif (isset($prod['umum_price']) && $prod['umum_price'] > $prod['price']): ?>
                                         <div style="font-size: 0.8rem; color: #9ca3af; text-decoration: line-through;"><?= formatRupiah($prod['umum_price']) ?></div>
                                     <?php endif; ?>
-                                    <span style="<?= $hasDiscount ? 'color:var(--danger); font-weight:800;' : '' ?>">
+                                    <span style="<?= $hasDiscount ? 'color:#ea580c; font-weight:800;' : '' ?>">
                                         <?= formatRupiah($finalPrice) ?>
                                     </span>
                                 </div>

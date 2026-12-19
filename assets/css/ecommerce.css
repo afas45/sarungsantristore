@@ -447,13 +447,13 @@
 .shop-product-card .product-price {
     font-size: 1rem;
     font-weight: 800;
-    color: #0f766e;
+    color: #ea580c;
     margin-top: auto;
     line-height: 1.2;
 }
 
 .shop-product-card .product-price span {
-    color: #0f766e !important;
+    color: #ea580c !important;
     font-weight: 800;
 }
 

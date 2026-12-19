@@ -145,7 +145,7 @@ $searchVal  = '';
                                         <?php if ($ci['variation_name']): ?>
                                             <div class="text-xs text-muted"><?= htmlspecialchars($ci['variation_name']) ?></div>
                                         <?php endif; ?>
-                                        <div style="color: var(--primary-700); font-weight:700; margin-top:4px;"><?= formatRupiah($ci['unit_price']) ?></div>
+                                        <div style="color: #ea580c; font-weight:700; margin-top:4px;"><?= formatRupiah($ci['unit_price']) ?></div>
                                         
                                         <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
                                             <form method="POST" style="display:flex; align-items:center; gap:4px;">
