@@ -71,7 +71,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
     $bom = fread($handle, 3);
     if ($bom !== "\xEF\xBB\xBF") rewind($handle);
 
-    $hdrs = fgetcsv($handle);
+    $delimiter = ',';
+    $hdrs = fgetcsv($handle, 0, $delimiter);
+    // Deteksi delimiter titik koma (sering dihasilkan Excel versi Indonesia)
+    if ($hdrs !== false && count($hdrs) === 1 && strpos($hdrs[0], ';') !== false) {
+        rewind($handle);
+        if ($bom === "\xEF\xBB\xBF") fread($handle, 3);
+        $delimiter = ';';
+        $hdrs = fgetcsv($handle, 0, $delimiter);
+    }
     if ($hdrs === false) {
         flashMessage('error', 'File CSV kosong atau format tidak valid.');
         redirect(BASE_URL . '/admin/import_prices.php');
@@ -86,6 +94,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
     $hppIdx   = array_search('HPP', $hdrs);
     $labelIdx = array_search('Label Harga', $hdrs);
     $mqIdx    = array_search('Min. Qty', $hdrs);
+    if ($mqIdx === false) {
+        $mqIdx = array_search('Min Qty', $hdrs);
+    }
 
     if ($skuIdx === false) {
         flashMessage('error', 'Kolom "SKU Induk" tidak ditemukan. Pastikan menggunakan template yang diekspor dari sistem ini.');
@@ -103,8 +114,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
         }
     }
 
-    if (empty($ptMap)) {
-        flashMessage('error', 'Tidak ada kolom harga yang dikenali. Pastikan header CSV sesuai (contoh: "Harga Umum", "Harga Reseller").');
+    if (empty($ptMap) && $mqIdx === false && $hppIdx === false) {
+        flashMessage('error', 'Tidak ada kolom harga atau Min. Qty yang dikenali. Pastikan header CSV sesuai (contoh: "Min. Qty", "Harga Umum", "Harga Reseller").');
         redirect(BASE_URL . '/admin/import_prices.php');
     }
 
@@ -112,10 +123,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
     $stmtFindProd = $db->prepare("SELECT id FROM products WHERE sku = ? LIMIT 1");
     $stmtFindProdByName = $db->prepare("SELECT id FROM products WHERE name = ? OR name = ? LIMIT 1");
     $stmtUpdateHpp = $db->prepare("UPDATE products SET last_base_price = base_price, base_price = ? WHERE id = ?");
+    $stmtFindExistingMinQty = $db->prepare("SELECT min_qty FROM product_prices WHERE product_id = ? AND label = ? LIMIT 1");
+    $stmtUpdateMinQty = $db->prepare("UPDATE product_prices SET min_qty = ? WHERE product_id = ? AND label = ?");
     $stmtUpsertPrice = $db->prepare("
         INSERT INTO product_prices (product_id, label, price_type_id, min_qty, selling_price)
         VALUES (?, ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE selling_price = VALUES(selling_price)
+        ON DUPLICATE KEY UPDATE min_qty = VALUES(min_qty), selling_price = VALUES(selling_price)
     ");
 
     $cntUpdated = 0;
@@ -124,7 +137,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
     $errLines   = [];
 
     $lineNum = 1; // header sudah dibaca
-    while (($row = fgetcsv($handle)) !== false) {
+    while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
         $lineNum++;
         $row = array_map('trim', $row);
 
@@ -151,13 +164,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
         }
 
         // Tentukan label dan min_qty
-        $minQty = ($mqIdx !== false && isset($row[$mqIdx]) && $row[$mqIdx] !== '')
-                  ? max(1, (int)$row[$mqIdx])
-                  : 1;
-
-        $label  = ($labelIdx !== false && isset($row[$labelIdx]) && $row[$labelIdx] !== '')
+        $label = ($labelIdx !== false && isset($row[$labelIdx]) && $row[$labelIdx] !== '')
                   ? $row[$labelIdx]
                   : '';
+
+        $hasMinQtyInput = ($mqIdx !== false && isset($row[$mqIdx]) && $row[$mqIdx] !== '');
+        if ($hasMinQtyInput) {
+            $minQty = max(1, (int)$row[$mqIdx]);
+        } elseif ($label !== '' && strtolower($label) !== 'ecer') {
+            $stmtFindExistingMinQty->execute([$pid, $label]);
+            $existingMq = $stmtFindExistingMinQty->fetchColumn();
+            $minQty = ($existingMq !== false) ? max(1, (int)$existingMq) : 1;
+        } else {
+            $minQty = 1;
+        }
 
         // Paksa label 'Ecer' jika min_qty = 1
         if ($minQty == 1) {
@@ -173,8 +193,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
                 $stmtUpdateHpp->execute([$hpp, $pid]);
             }
 
-            // Proses setiap kolom harga
             $rowHasUpdate = false;
+
+            // Sinkronkan Min. Qty untuk semua tipe harga pada label ini jika kolom Min. Qty diisi
+            if ($hasMinQtyInput) {
+                $stmtUpdateMinQty->execute([$minQty, $pid, $label]);
+                if ($stmtUpdateMinQty->rowCount() > 0) {
+                    $rowHasUpdate = true;
+                }
+            }
+
+            // Proses setiap kolom harga
             foreach ($ptMap as $ci => $pt) {
                 // Kolom tidak ada atau kosong → skip, tidak ubah harga
                 if (!isset($row[$ci]) || $row[$ci] === '') continue;
@@ -199,7 +228,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'impor
 
     // Pesan ringkasan
     $msg = "Import selesai: <strong>{$cntUpdated}</strong> baris harga diperbarui";
-    if ($cntSkipped > 0) $msg .= ", <strong>{$cntSkipped}</strong> baris dilewati (semua kolom harga kosong)";
+    if ($cntSkipped > 0) $msg .= ", <strong>{$cntSkipped}</strong> baris dilewati (tidak ada perubahan harga / Min. Qty)";
     if ($cntError   > 0) $msg .= ", <strong>{$cntError}</strong> baris gagal";
     $msg .= '.';
 
@@ -283,13 +312,14 @@ include INCLUDES_PATH . '/header.php';
                     <li style="margin-bottom:8px;">Buka file di Excel / Google Sheets. Kolom yang tersedia:<br>
                         <code>SKU Induk | Nama Produk | Kategori | HPP | Label Harga | Min. Qty | Harga Umum | Harga Reseller | ...</code>
                     </li>
-                    <li style="margin-bottom:8px;">Edit harga yang ingin diperbarui. <strong>Aturan kolom harga:</strong>
+                    <li style="margin-bottom:8px;">Edit harga atau <code>Min. Qty</code> yang ingin diperbarui. <strong>Aturan kolom harga:</strong>
                         <ul style="margin:4px 0 0 16px; padding:0; list-style:disc;">
                             <li><strong>Kosong</strong> → tidak diubah (aman untuk dilewati)</li>
                             <li><strong>0</strong> → harga diset ke 0</li>
                             <li><strong>Angka > 0</strong> → harga diperbarui ke nilai tersebut</li>
                         </ul>
                     </li>
+                    <li style="margin-bottom:8px;">Kolom <code>Min. Qty</code> dapat diedit (minimal 1) untuk memperbarui minimal pembelian pada <code>Label Harga</code> terkait (meskipun kolom harga dikosongkan).</li>
                     <li style="margin-bottom:8px;">Satu SKU boleh punya beberapa baris untuk tier berbeda (Min. Qty berbeda).</li>
                     <li style="margin-bottom:8px;"><strong>Jangan ubah</strong> kolom <code>SKU Induk</code>. Simpan sebagai format <strong>CSV</strong>.</li>
                     <li>Upload file CSV di form sebelah, lalu klik <strong>Impor</strong>.</li>

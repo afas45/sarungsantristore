@@ -179,8 +179,10 @@ if ($action === 'member_info') {
 // ACTION: GET ACTIVE PRODUCT DISCOUNTS
 // =============================================
 if ($action === 'product_discounts') {
+    ensureProductDiscountsFlashSaleColumns($db);
     $isMember = (int)($_GET['is_member'] ?? 0);
     $today = date('Y-m-d');
+    $now   = date('Y-m-d H:i:s');
 
     $sql = "
         SELECT pd.* 
@@ -188,13 +190,20 @@ if ($action === 'product_discounts') {
         WHERE pd.is_active = 1
           AND (pd.start_date IS NULL OR pd.start_date <= ?)
           AND (pd.end_date IS NULL OR pd.end_date >= ?)
+          AND (
+              pd.is_flash_sale = 0
+              OR (
+                  (pd.flash_sale_start IS NULL OR pd.flash_sale_start <= ?)
+                  AND (pd.flash_sale_end IS NULL OR pd.flash_sale_end >= ?)
+              )
+          )
     ";
     if (!$isMember) {
         $sql .= " AND pd.member_only = 0";
     }
 
     $stmt = $db->prepare($sql);
-    $stmt->execute([$today, $today]);
+    $stmt->execute([$today, $today, $now, $now]);
     $discounts = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     echo json_encode([

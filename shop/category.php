@@ -46,15 +46,33 @@ if ($catId) {
     }
 }
 
-$isDiscount = isset($_GET['discount']) && $_GET['discount'] == '1';
-if ($isDiscount && $priceType === 'Umum') {
+$isDiscount  = isset($_GET['discount']) && $_GET['discount'] == '1';
+$isFlashSale = isset($_GET['flash_sale']) && $_GET['flash_sale'] == '1';
+if ($isFlashSale) {
+    ensureProductDiscountsFlashSaleColumns($db);
     $today = date('Y-m-d');
+    $now   = date('Y-m-d H:i:s');
+    $where .= " AND EXISTS (
+        SELECT 1 FROM product_discounts pd
+        WHERE (pd.product_variation_id = pv.id OR (pd.product_id = p.id AND (pd.product_variation_id IS NULL OR pd.product_variation_id = 0)) OR ((pd.product_id IS NULL OR pd.product_id = 0) AND (pd.product_variation_id IS NULL OR pd.product_variation_id = 0)))
+        AND pd.is_active = 1
+        AND pd.is_flash_sale = 1
+        AND (pd.start_date IS NULL OR pd.start_date <= '$today')
+        AND (pd.end_date IS NULL OR pd.end_date >= '$today')
+        AND (pd.flash_sale_start IS NULL OR pd.flash_sale_start <= '$now')
+        AND (pd.flash_sale_end IS NULL OR pd.flash_sale_end >= '$now')
+    )";
+} elseif ($isDiscount && $priceType === 'Umum') {
+    ensureProductDiscountsFlashSaleColumns($db);
+    $today = date('Y-m-d');
+    $now   = date('Y-m-d H:i:s');
     $where .= " AND (p.discount_percent > 0 OR EXISTS (
         SELECT 1 FROM product_discounts pd 
         WHERE (pd.product_id = p.id OR pd.product_id IS NULL) 
         AND pd.is_active = 1 
         AND (pd.start_date IS NULL OR pd.start_date <= '$today')
         AND (pd.end_date IS NULL OR pd.end_date >= '$today')
+        AND (pd.is_flash_sale = 0 OR ((pd.flash_sale_start IS NULL OR pd.flash_sale_start <= '$now') AND (pd.flash_sale_end IS NULL OR pd.flash_sale_end >= '$now')))
     ))";
 }
 
@@ -150,7 +168,9 @@ if ($catId) {
 $cartCount   = isset($_SESSION['shop_cart']) ? array_sum(array_column($_SESSION['shop_cart'], 'qty')) : 0;
 
 $pageTitle = 'Semua Produk';
-if ($isDiscount) {
+if ($isFlashSale) {
+    $pageTitle = '⚡ Flash Sale';
+} elseif ($isDiscount) {
     $pageTitle = 'Produk Promo Diskon';
 } elseif ($currentCatName) {
     $pageTitle = $currentCatName;
@@ -434,6 +454,9 @@ $showSearch  = true;
                                         <div style="font-size: 0.8rem; color: #9ca3af; text-decoration: line-through; margin-bottom: 2px;">
                                             <?= formatRupiah($prod['price']) ?>
                                             <span class="badge" style="background:var(--danger);color:#fff;margin-left:4px;font-size:0.6rem;"><?= $discountBadgeText ?></span>
+                                            <?php if ($activePromo && !empty($activePromo['is_flash_sale'])): ?>
+                                                <span class="badge" style="background:linear-gradient(135deg,#f97316,#dc2626);color:#fff;margin-left:2px;font-size:0.6rem;">⚡ Flash Sale</span>
+                                            <?php endif; ?>
                                             <?php if ($activePromo && !empty($activePromo['member_only'])): ?>
                                                 <span class="badge" style="background:#4f46e5;color:#fff;margin-left:2px;font-size:0.6rem;">Member</span>
                                             <?php endif; ?>

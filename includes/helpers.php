@@ -540,11 +540,34 @@ function getSellingPrice($variationId, $qty, $priceType = 'Umum', $isMember = fa
 }
 
 /**
+ * Pastikan kolom Flash Sale tersedia di tabel product_discounts
+ */
+function ensureProductDiscountsFlashSaleColumns(PDO $db) {
+    static $checked = false;
+    if ($checked) return;
+    $checked = true;
+    try {
+        $cols = $db->query("SHOW COLUMNS FROM product_discounts LIKE 'is_flash_sale'")->fetchAll();
+        if (empty($cols)) {
+            $db->exec("ALTER TABLE product_discounts
+                ADD COLUMN is_flash_sale TINYINT(1) NOT NULL DEFAULT 0 AFTER is_active,
+                ADD COLUMN flash_sale_start DATETIME NULL AFTER is_flash_sale,
+                ADD COLUMN flash_sale_end DATETIME NULL AFTER flash_sale_start
+            ");
+        }
+    } catch (Exception $e) {
+        // Abaikan jika gagal/sudah ada
+    }
+}
+
+/**
  * Ambil promo diskon aktif untuk produk / variasi
  */
 function getActivePromoDiscount($variationId, $productId = null, $qty = 1, $isMember = false) {
     $db = Database::conn();
+    ensureProductDiscountsFlashSaleColumns($db);
     $today = date('Y-m-d');
+    $now   = date('Y-m-d H:i:s');
     
     if (!$productId && $variationId) {
         $stmt = $db->prepare("SELECT product_id FROM product_variations WHERE id = ?");
@@ -557,6 +580,13 @@ function getActivePromoDiscount($variationId, $productId = null, $qty = 1, $isMe
         WHERE is_active = 1
           AND (start_date IS NULL OR start_date <= ?)
           AND (end_date IS NULL OR end_date >= ?)
+          AND (
+              is_flash_sale = 0
+              OR (
+                  (flash_sale_start IS NULL OR flash_sale_start <= ?)
+                  AND (flash_sale_end IS NULL OR flash_sale_end >= ?)
+              )
+          )
           AND min_qty <= ?
           AND (
               product_variation_id = ?
@@ -567,14 +597,78 @@ function getActivePromoDiscount($variationId, $productId = null, $qty = 1, $isMe
     if (!$isMember) {
         $sql .= " AND member_only = 0";
     }
-    $sql .= " ORDER BY (product_variation_id IS NOT NULL AND product_variation_id > 0) DESC, (product_id IS NOT NULL AND product_id > 0) DESC LIMIT 1";
+    $sql .= " ORDER BY is_flash_sale DESC, (product_variation_id IS NOT NULL AND product_variation_id > 0) DESC, (product_id IS NOT NULL AND product_id > 0) DESC LIMIT 1";
     
     try {
         $stmt = $db->prepare($sql);
-        $stmt->execute([$today, $today, $qty, $variationId, $productId]);
+        $stmt->execute([$today, $today, $now, $now, $qty, $variationId, $productId]);
         return $stmt->fetch();
     } catch (Exception $e) {
         return null;
+    }
+}
+
+/**
+ * Ambil daftar produk yang sedang Flash Sale aktif untuk ditampilkan di e-commerce
+ */
+function getActiveFlashSaleProducts(PDO $db, $priceType = 'Umum', $isMember = false, $limit = 16) {
+    ensureProductDiscountsFlashSaleColumns($db);
+    $today = date('Y-m-d');
+    $now   = date('Y-m-d H:i:s');
+    $limit = max(1, (int)$limit);
+
+    $memberCond = $isMember ? '' : 'AND pd.member_only = 0';
+    $soldVarSql = shopSoldQtySubquery('variation');
+    $ptQuoted   = $db->quote($priceType);
+
+    try {
+        $sql = "
+            SELECT
+                p.id, p.name, p.category_id, p.image AS prod_image, p.image2 AS prod_image2, p.discount_percent,
+                c.name AS category_name,
+                pv.id AS var_id, pv.variation_name, pv.stock_qty, pv.image AS var_image, pv.image2 AS var_image2,
+                {$soldVarSql} AS sold_qty,
+                COALESCE(
+                    (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = {$ptQuoted} LIMIT 1),
+                    (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = 'Umum' LIMIT 1),
+                    p.base_price
+                ) AS price,
+                (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = 'Umum' LIMIT 1) AS umum_price,
+                pd.id AS flash_discount_id,
+                pd.name AS flash_discount_name,
+                pd.discount_type AS flash_discount_type,
+                pd.discount_value AS flash_discount_value,
+                pd.flash_sale_start,
+                pd.flash_sale_end,
+                pd.min_qty AS flash_min_qty,
+                pd.member_only AS flash_member_only
+            FROM product_variations pv
+            JOIN products p ON pv.product_id = p.id
+            LEFT JOIN categories c ON p.category_id = c.id
+            JOIN product_discounts pd ON (
+                pd.product_variation_id = pv.id
+                OR (pd.product_id = p.id AND (pd.product_variation_id IS NULL OR pd.product_variation_id = 0))
+                OR ((pd.product_id IS NULL OR pd.product_id = 0) AND (pd.product_variation_id IS NULL OR pd.product_variation_id = 0))
+            )
+            WHERE p.is_active = 1 AND pv.is_active = 1 AND p.online_visibility = 'show'
+              AND (p.category_id IS NULL OR c.online_visibility = 1)
+              AND pv.stock_qty > 0
+              AND pd.is_active = 1
+              AND pd.is_flash_sale = 1
+              AND (pd.start_date IS NULL OR pd.start_date <= ?)
+              AND (pd.end_date IS NULL OR pd.end_date >= ?)
+              AND (pd.flash_sale_start IS NULL OR pd.flash_sale_start <= ?)
+              AND (pd.flash_sale_end IS NULL OR pd.flash_sale_end >= ?)
+              {$memberCond}
+            GROUP BY pv.id
+            ORDER BY pd.flash_sale_end ASC, p.created_at DESC
+            LIMIT {$limit}
+        ";
+        $stmt = $db->prepare($sql);
+        $stmt->execute([$today, $today, $now, $now]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Exception $e) {
+        return [];
     }
 }
 

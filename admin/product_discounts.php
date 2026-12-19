@@ -9,6 +9,7 @@ if (!hasPermission('menu_diskon_produk')) {
 }
 
 $db = Database::conn();
+ensureProductDiscountsFlashSaleColumns($db);
 $pageTitle = 'Diskon Produk';
 $breadcrumbs = [['label' => 'Diskon Produk']];
 
@@ -53,22 +54,36 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $end_date = !empty($_POST['end_date']) ? $_POST['end_date'] : null;
         $is_active = isset($_POST['is_active']) ? 1 : 0;
 
+        $is_flash_sale = isset($_POST['is_flash_sale']) ? 1 : 0;
+        $flash_sale_start = null;
+        $flash_sale_end = null;
+        if ($is_flash_sale) {
+            $rawFsStart = trim((string)($_POST['flash_sale_start'] ?? ''));
+            $rawFsEnd   = trim((string)($_POST['flash_sale_end'] ?? ''));
+            $flash_sale_start = $rawFsStart !== '' ? date('Y-m-d H:i:s', strtotime($rawFsStart)) : null;
+            $flash_sale_end   = $rawFsEnd !== '' ? date('Y-m-d H:i:s', strtotime($rawFsEnd)) : null;
+        }
+
         if (empty($name)) {
             flashMessage('error', 'Nama diskon wajib diisi.');
         } elseif ($discount_value <= 0) {
             flashMessage('error', 'Nilai diskon harus lebih dari 0.');
+        } elseif ($is_flash_sale && (!$flash_sale_start || !$flash_sale_end)) {
+            flashMessage('error', 'Waktu mulai dan berakhir Flash Sale wajib diisi.');
+        } elseif ($is_flash_sale && strtotime($flash_sale_end) <= strtotime($flash_sale_start)) {
+            flashMessage('error', 'Waktu berakhir Flash Sale harus lebih besar dari waktu mulai.');
         } else {
             try {
                 if ($id > 0) {
-                    $stmt = $db->prepare("UPDATE product_discounts SET name=?, product_variation_id=?, product_id=?, discount_type=?, discount_value=?, member_only=?, min_qty=?, start_date=?, end_date=?, is_active=? WHERE id=?");
-                    $stmt->execute([$name, $product_variation_id, $product_id, $discount_type, $discount_value, $member_only, $min_qty, $start_date, $end_date, $is_active, $id]);
+                    $stmt = $db->prepare("UPDATE product_discounts SET name=?, product_variation_id=?, product_id=?, discount_type=?, discount_value=?, member_only=?, min_qty=?, start_date=?, end_date=?, is_active=?, is_flash_sale=?, flash_sale_start=?, flash_sale_end=? WHERE id=?");
+                    $stmt->execute([$name, $product_variation_id, $product_id, $discount_type, $discount_value, $member_only, $min_qty, $start_date, $end_date, $is_active, $is_flash_sale, $flash_sale_start, $flash_sale_end, $id]);
                     flashMessage('success', "Diskon '$name' berhasil diperbarui.");
-                    logActivity('Ubah', 'Diskon Produk', "Diskon ID $id diperbarui");
+                    logActivity('Ubah', 'Diskon Produk', "Diskon ID $id diperbarui" . ($is_flash_sale ? ' (Flash Sale)' : ''));
                 } else {
-                    $stmt = $db->prepare("INSERT INTO product_discounts (name, product_variation_id, product_id, discount_type, discount_value, member_only, min_qty, start_date, end_date, is_active, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
-                    $stmt->execute([$name, $product_variation_id, $product_id, $discount_type, $discount_value, $member_only, $min_qty, $start_date, $end_date, $is_active, $_SESSION['user_id']]);
+                    $stmt = $db->prepare("INSERT INTO product_discounts (name, product_variation_id, product_id, discount_type, discount_value, member_only, min_qty, start_date, end_date, is_active, is_flash_sale, flash_sale_start, flash_sale_end, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+                    $stmt->execute([$name, $product_variation_id, $product_id, $discount_type, $discount_value, $member_only, $min_qty, $start_date, $end_date, $is_active, $is_flash_sale, $flash_sale_start, $flash_sale_end, $_SESSION['user_id']]);
                     flashMessage('success', "Diskon '$name' berhasil ditambahkan.");
-                    logActivity('Tambah', 'Diskon Produk', "Diskon '$name' ditambahkan");
+                    logActivity('Tambah', 'Diskon Produk', "Diskon '$name' ditambahkan" . ($is_flash_sale ? ' (Flash Sale)' : ''));
                 }
             } catch (Exception $e) {
                 flashMessage('error', 'Gagal menyimpan: ' . $e->getMessage());
@@ -95,8 +110,24 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 // =============================================
 // DATA FETCH
 // =============================================
-$totalActive = (int)$db->query("SELECT COUNT(*) FROM product_discounts WHERE is_active = 1 AND (end_date IS NULL OR end_date >= CURDATE())")->fetchColumn();
-$totalExpired = (int)$db->query("SELECT COUNT(*) FROM product_discounts WHERE end_date IS NOT NULL AND end_date < CURDATE()")->fetchColumn();
+$totalActive = (int)$db->query("
+    SELECT COUNT(*) FROM product_discounts
+    WHERE is_active = 1
+      AND (end_date IS NULL OR end_date >= CURDATE())
+      AND (is_flash_sale = 0 OR flash_sale_end IS NULL OR flash_sale_end >= NOW())
+")->fetchColumn();
+$totalFlashSale = (int)$db->query("
+    SELECT COUNT(*) FROM product_discounts
+    WHERE is_active = 1
+      AND is_flash_sale = 1
+      AND (flash_sale_start IS NULL OR flash_sale_start <= NOW())
+      AND (flash_sale_end IS NULL OR flash_sale_end >= NOW())
+")->fetchColumn();
+$totalExpired = (int)$db->query("
+    SELECT COUNT(*) FROM product_discounts
+    WHERE (end_date IS NOT NULL AND end_date < CURDATE())
+       OR (is_flash_sale = 1 AND flash_sale_end IS NOT NULL AND flash_sale_end < NOW())
+")->fetchColumn();
 $totalMemberOnly = (int)$db->query("SELECT COUNT(*) FROM product_discounts WHERE member_only = 1 AND is_active = 1")->fetchColumn();
 
 $discounts = $db->query("
@@ -196,6 +227,16 @@ include INCLUDES_PATH . '/header.php';
             <div class="stat-change">berlaku saat ini</div>
         </div>
     </div>
+    <div class="stat-card warning">
+        <div class="stat-icon warning">
+            <i data-lucide="zap" style="width:24px;height:24px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Flash Sale Aktif</div>
+            <div class="stat-value"><?= $totalFlashSale ?></div>
+            <div class="stat-change">sedang berlangsung</div>
+        </div>
+    </div>
     <div class="stat-card primary">
         <div class="stat-icon primary">
             <i data-lucide="users" style="width:24px;height:24px;"></i>
@@ -250,12 +291,28 @@ include INCLUDES_PATH . '/header.php';
                     <?php else: ?>
                         <?php foreach ($discounts as $d): ?>
                             <?php
-                            $now = date('Y-m-d');
-                            $isExpired = $d['end_date'] && $d['end_date'] < $now;
-                            $isNotStarted = $d['start_date'] && $d['start_date'] > $now;
+                            $nowDate = date('Y-m-d');
+                            $nowDt   = date('Y-m-d H:i:s');
+                            $isFlashSale = !empty($d['is_flash_sale']);
+
+                            $isExpired = ($d['end_date'] && $d['end_date'] < $nowDate)
+                                || ($isFlashSale && !empty($d['flash_sale_end']) && $d['flash_sale_end'] < $nowDt);
+                            $isNotStarted = (!$isExpired) && (
+                                ($d['start_date'] && $d['start_date'] > $nowDate)
+                                || ($isFlashSale && !empty($d['flash_sale_start']) && $d['flash_sale_start'] > $nowDt)
+                            );
                             ?>
                             <tr>
-                                <td><strong><?= htmlspecialchars($d['name']) ?></strong></td>
+                                <td>
+                                    <strong><?= htmlspecialchars($d['name']) ?></strong>
+                                    <?php if ($isFlashSale): ?>
+                                        <div style="margin-top:4px;">
+                                            <span class="badge" style="background:linear-gradient(135deg,#f97316,#ef4444); color:#fff; font-size:0.68rem; display:inline-flex; align-items:center; gap:4px;">
+                                                ⚡ Flash Sale
+                                            </span>
+                                        </div>
+                                    <?php endif; ?>
+                                </td>
                                 <td>
                                     <?php if (!empty($d['variation_name'])): ?>
                                         <div style="font-size:0.8rem;color:var(--gray-500);"><?= htmlspecialchars($d['product_name'] ?? '') ?></div>
@@ -283,8 +340,15 @@ include INCLUDES_PATH . '/header.php';
                                     <?php endif; ?>
                                 </td>
                                 <td style="font-size:0.8rem;">
-                                    <?= $d['start_date'] ? formatTanggal($d['start_date']) : '-' ?> —
-                                    <?= $d['end_date'] ? formatTanggal($d['end_date']) : '∞' ?>
+                                    <?php if ($isFlashSale && (!empty($d['flash_sale_start']) || !empty($d['flash_sale_end']))): ?>
+                                        <div style="font-weight:600; color:#ea580c;">
+                                            <?= !empty($d['flash_sale_start']) ? formatTanggal($d['flash_sale_start'], true) : '-' ?>
+                                            <br>s/d <?= !empty($d['flash_sale_end']) ? formatTanggal($d['flash_sale_end'], true) : '∞' ?>
+                                        </div>
+                                    <?php else: ?>
+                                        <?= $d['start_date'] ? formatTanggal($d['start_date']) : '-' ?> —
+                                        <?= $d['end_date'] ? formatTanggal($d['end_date']) : '∞' ?>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
                                     <?php if ($isExpired): ?>
@@ -385,7 +449,11 @@ include INCLUDES_PATH . '/header.php';
                     <label class="form-label">Min. Qty Pembelian</label>
                     <input type="number" name="min_qty" id="discountMinQty" class="form-control" min="1" value="1">
                 </div>
-                <div style="display:flex; gap:20px;">
+                <div style="display:flex; gap:20px; flex-wrap:wrap;">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                        <input type="checkbox" name="is_flash_sale" id="discountFlashSale" style="width:16px;height:16px;accent-color:#f97316;" onchange="toggleFlashSaleFields()">
+                        <span class="text-sm" style="font-weight:600; color:#c2410c;">⚡ Jadikan Flash Sale</span>
+                    </label>
                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                         <input type="checkbox" name="member_only" id="discountMemberOnly" style="width:16px;height:16px;accent-color:var(--primary);">
                         <span class="text-sm">Khusus Member</span>
@@ -394,6 +462,30 @@ include INCLUDES_PATH . '/header.php';
                         <input type="checkbox" name="is_active" id="discountIsActive" checked style="width:16px;height:16px;accent-color:var(--primary);">
                         <span class="text-sm">Aktif</span>
                     </label>
+                </div>
+
+                <div id="flashSaleFields" style="display:none; background:#fff7ed; border:1px solid #fed7aa; border-radius:10px; padding:12px;">
+                    <div style="font-size:0.8rem; font-weight:700; color:#c2410c; margin-bottom:10px; display:flex; align-items:center; gap:6px;">
+                        ⚡ Pengaturan Waktu Flash Sale
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" style="font-size:0.75rem;">Waktu Mulai <span style="color:var(--danger);">*</span></label>
+                            <input type="datetime-local" name="flash_sale_start" id="flashSaleStart" class="form-control">
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" style="font-size:0.75rem;">Waktu Berakhir <span style="color:var(--danger);">*</span></label>
+                            <input type="datetime-local" name="flash_sale_end" id="flashSaleEnd" class="form-control">
+                        </div>
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; align-items:center;">
+                        <span class="text-xs text-muted">Durasi cepat:</span>
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px; font-size:0.72rem;" onclick="setFlashDuration(1)">+1 Jam</button>
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px; font-size:0.72rem;" onclick="setFlashDuration(3)">+3 Jam</button>
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px; font-size:0.72rem;" onclick="setFlashDuration(6)">+6 Jam</button>
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px; font-size:0.72rem;" onclick="setFlashDuration(12)">+12 Jam</button>
+                        <button type="button" class="btn btn-sm btn-outline" style="padding:2px 8px; font-size:0.72rem;" onclick="setFlashDuration(24)">+24 Jam</button>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">
@@ -405,6 +497,46 @@ include INCLUDES_PATH . '/header.php';
 </div>
 
 <script>
+function toDateTimeLocalStr(dtStr) {
+    if (!dtStr) return '';
+    return String(dtStr).replace(' ', 'T').slice(0, 16);
+}
+
+function formatNowLocal(dateObj) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}T${pad(dateObj.getHours())}:${pad(dateObj.getMinutes())}`;
+}
+
+function toggleFlashSaleFields() {
+    const isFlash = document.getElementById('discountFlashSale').checked;
+    const box = document.getElementById('flashSaleFields');
+    const startInp = document.getElementById('flashSaleStart');
+    const endInp = document.getElementById('flashSaleEnd');
+
+    box.style.display = isFlash ? 'block' : 'none';
+    startInp.required = isFlash;
+    endInp.required = isFlash;
+
+    if (isFlash && !startInp.value) {
+        const now = new Date();
+        startInp.value = formatNowLocal(now);
+        if (!endInp.value) {
+            const later = new Date(now.getTime() + 6 * 3600 * 1000);
+            endInp.value = formatNowLocal(later);
+        }
+    }
+}
+
+function setFlashDuration(hours) {
+    const startInp = document.getElementById('flashSaleStart');
+    const endInp = document.getElementById('flashSaleEnd');
+    let baseDate = startInp.value ? new Date(startInp.value) : new Date();
+    if (isNaN(baseDate.getTime())) baseDate = new Date();
+    if (!startInp.value) startInp.value = formatNowLocal(baseDate);
+    const endDate = new Date(baseDate.getTime() + hours * 3600 * 1000);
+    endInp.value = formatNowLocal(endDate);
+}
+
 function openDiscountModal(data) {
     if (data) {
         document.getElementById('discountModalTitle').textContent = 'Edit Diskon: ' + data.name;
@@ -424,6 +556,9 @@ function openDiscountModal(data) {
         document.getElementById('discountMinQty').value = data.min_qty || 1;
         document.getElementById('discountMemberOnly').checked = data.member_only == 1;
         document.getElementById('discountIsActive').checked = data.is_active == 1;
+        document.getElementById('discountFlashSale').checked = data.is_flash_sale == 1;
+        document.getElementById('flashSaleStart').value = toDateTimeLocalStr(data.flash_sale_start);
+        document.getElementById('flashSaleEnd').value = toDateTimeLocalStr(data.flash_sale_end);
     } else {
         document.getElementById('discountModalTitle').textContent = 'Tambah Diskon Produk';
         document.getElementById('discountId').value = '0';
@@ -436,7 +571,11 @@ function openDiscountModal(data) {
         document.getElementById('discountMinQty').value = 1;
         document.getElementById('discountMemberOnly').checked = false;
         document.getElementById('discountIsActive').checked = true;
+        document.getElementById('discountFlashSale').checked = false;
+        document.getElementById('flashSaleStart').value = '';
+        document.getElementById('flashSaleEnd').value = '';
     }
+    toggleFlashSaleFields();
     openModal('discountModal');
 }
 </script>

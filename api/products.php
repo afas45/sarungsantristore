@@ -65,12 +65,22 @@ if ($method === 'GET') {
         $showStockVal = !isLoggedIn() || !isCashier() || hasPermission('action_view_stock');
 
         // Fetch active product discounts
+        ensureProductDiscountsFlashSaleColumns($db);
         $today = date('Y-m-d');
+        $now   = date('Y-m-d H:i:s');
         $activeDiscounts = $db->query("
             SELECT * FROM product_discounts 
             WHERE is_active = 1 
               AND (start_date IS NULL OR start_date <= '$today')
               AND (end_date IS NULL OR end_date >= '$today')
+              AND (
+                  is_flash_sale = 0
+                  OR (
+                      (flash_sale_start IS NULL OR flash_sale_start <= '$now')
+                      AND (flash_sale_end IS NULL OR flash_sale_end >= '$now')
+                  )
+              )
+            ORDER BY is_flash_sale DESC
         ")->fetchAll();
 
         // Attach tiered prices & promo discounts
@@ -116,7 +126,9 @@ if ($method === 'GET') {
                         'type' => $ad['discount_type'],
                         'value' => (float)$ad['discount_value'],
                         'member_only' => (int)$ad['member_only'],
-                        'min_qty' => (int)$ad['min_qty']
+                        'min_qty' => (int)$ad['min_qty'],
+                        'is_flash_sale' => (int)($ad['is_flash_sale'] ?? 0),
+                        'flash_sale_end' => $ad['flash_sale_end'] ?? null
                     ];
                     break;
                 }

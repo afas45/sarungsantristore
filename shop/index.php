@@ -135,6 +135,11 @@ $bestSellingProducts = $db->query("
 ")->fetchAll();
 
 
+// Fetch active Flash Sale products
+$flashSaleProducts = getActiveFlashSaleProducts($db, $priceType, $isMemberCustomer, 12);
+$flashSaleEnds = array_values(array_filter(array_column($flashSaleProducts, 'flash_sale_end')));
+$nearestFlashEnd = !empty($flashSaleEnds) ? min($flashSaleEnds) : null;
+
 // Active vouchers for homepage display
 $todayDate = date('Y-m-d');
 $activeVouchers = $db->query("
@@ -704,6 +709,69 @@ function getCategoryIcon($name) {
                 .shop-product-row::-webkit-scrollbar { height: 4px; }
                 .shop-product-row::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
 
+                /* Flash Sale Section */
+                .flash-sale-section {
+                    background: linear-gradient(135deg, #fff7ed 0%, #fef2f2 100%);
+                    border: 1.5px solid #fed7aa;
+                    border-radius: 18px;
+                    padding: 18px 18px 10px;
+                    margin: 24px 0 28px;
+                }
+                .flash-sale-header {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 12px;
+                    flex-wrap: wrap;
+                    margin-bottom: 14px;
+                }
+                .flash-sale-brand {
+                    display: flex;
+                    align-items: center;
+                    gap: 12px;
+                    flex-wrap: wrap;
+                }
+                .flash-sale-badge-title {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                    font-size: 1.125rem;
+                    font-weight: 900;
+                    color: #dc2626;
+                    letter-spacing: -0.01em;
+                }
+                .flash-countdown-wrap {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 4px;
+                    font-size: 0.78rem;
+                    font-weight: 700;
+                    color: #7c2d12;
+                }
+                .flash-cd-box {
+                    background: #111827;
+                    color: #ffffff;
+                    padding: 3px 7px;
+                    border-radius: 6px;
+                    font-family: monospace;
+                    font-size: 0.82rem;
+                    min-width: 28px;
+                    text-align: center;
+                }
+                .flash-badge-pill {
+                    position: absolute;
+                    bottom: 8px;
+                    left: 8px;
+                    z-index: 3;
+                    background: linear-gradient(135deg, #f97316, #dc2626);
+                    color: #fff;
+                    font-size: 0.65rem;
+                    font-weight: 800;
+                    padding: 3px 8px;
+                    border-radius: 999px;
+                    box-shadow: 0 2px 6px rgba(220, 38, 38, 0.35);
+                }
+
                 /* Responsive Mobile Rules */
                 @media (max-width: 640px) {
                     .feature-bar {
@@ -831,6 +899,74 @@ function getCategoryIcon($name) {
                     <div><strong>Jaminan Uang Kembali</strong><span>Garansi 3 Hari</span></div>
                 </div>
             </div>
+
+            <!-- Flash Sale Section -->
+            <?php if (!empty($flashSaleProducts)): ?>
+            <div class="flash-sale-section">
+                <div class="flash-sale-header">
+                    <div class="flash-sale-brand">
+                        <span class="flash-sale-badge-title">⚡ FLASH SALE</span>
+                        <?php if ($nearestFlashEnd): ?>
+                            <div class="flash-countdown-wrap" data-flash-end="<?= htmlspecialchars(str_replace(' ', 'T', $nearestFlashEnd)) ?>">
+                                <span>Berakhir dalam</span>
+                                <span class="flash-cd-box js-fs-h">00</span>:
+                                <span class="flash-cd-box js-fs-m">00</span>:
+                                <span class="flash-cd-box js-fs-s">00</span>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                    <a href="<?= BASE_URL ?>/shop/category.php?flash_sale=1" class="see-all-link" style="background:#fee2e2; color:#b91c1c;">Lihat Semua &rarr;</a>
+                </div>
+                <div class="shop-product-row" style="margin-bottom: 4px;">
+                    <?php foreach ($flashSaleProducts as $prod):
+                        $prodName = $prod['name'];
+                        if (!empty($prod['variation_name']) && !in_array(strtolower($prod['variation_name']), ['random', 'default', ''])) {
+                            $prodName .= ' - ' . $prod['variation_name'];
+                        }
+                        $origPrice = (float)($prod['price'] ?? 0);
+                        $finalPrice = $origPrice;
+                        if ($prod['flash_discount_type'] === 'percent') {
+                            $discountBadgeText = (float)$prod['flash_discount_value'] . '% OFF';
+                            $finalPrice = $origPrice - ($origPrice * (float)$prod['flash_discount_value'] / 100);
+                        } else {
+                            $discountBadgeText = '-' . formatRupiah($prod['flash_discount_value']);
+                            $finalPrice = max(0, $origPrice - (float)$prod['flash_discount_value']);
+                        }
+                        $mainImage = $prod['var_image'] ?: $prod['prod_image'];
+                        $hoverImage = $prod['var_image2'] ?: $prod['prod_image2'];
+                    ?>
+                    <a href="<?= BASE_URL ?>/shop/product.php?id=<?= $prod['id'] ?>&var_id=<?= $prod['var_id'] ?>" class="shop-product-card">
+                        <div class="product-image">
+                            <div class="discount-badge"><?= $discountBadgeText ?></div>
+                            <div class="flash-badge-pill">⚡ Flash Sale</div>
+                            <?php if ($mainImage): ?>
+                                <img src="<?= BASE_URL . '/' . $mainImage ?>" alt="<?= htmlspecialchars($prod['name']) ?>" loading="lazy" decoding="async" width="300" height="300">
+                                <?php if ($hoverImage): ?>
+                                    <img src="<?= BASE_URL . '/' . $hoverImage ?>" class="hover-img" loading="lazy" decoding="async" width="300" height="300" alt="">
+                                <?php endif; ?>
+                            <?php else: ?>
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                            <?php endif; ?>
+                            <div class="buy-now-btn">Buy now</div>
+                        </div>
+                        <div class="product-details">
+                            <?php if ($prod['category_name']): ?>
+                                <span class="product-category"><?= htmlspecialchars($prod['category_name']) ?></span>
+                            <?php endif; ?>
+                            <h3 class="product-name"><?= htmlspecialchars($prodName) ?></h3>
+                            <div class="product-price">
+                                <div style="font-size: 0.75rem; color: #9ca3af; text-decoration: line-through;">
+                                    <?= formatRupiah($origPrice) ?>
+                                </div>
+                                <span style="color:var(--danger); font-weight:800;"><?= formatRupiah($finalPrice) ?></span>
+                            </div>
+                            <?= renderShopStockSoldHtml($prod['stock_qty'] ?? 0, $prod['sold_qty'] ?? 0) ?>
+                        </div>
+                    </a>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+            <?php endif; ?>
 
             <!-- Voucher Promo Section -->
             <?php if (!empty($activeVouchers)): ?>
@@ -1439,6 +1575,28 @@ function getCategoryIcon($name) {
         });
     </script>
     <script>
+    (function() {
+        function tickFlashSale() {
+            const now = Date.now();
+            document.querySelectorAll('[data-flash-end]').forEach(el => {
+                const endMs = new Date(el.getAttribute('data-flash-end')).getTime();
+                if (isNaN(endMs)) return;
+                let diff = Math.max(0, Math.floor((endMs - now) / 1000));
+                const h = Math.floor(diff / 3600);
+                diff %= 3600;
+                const m = Math.floor(diff / 60);
+                const s = diff % 60;
+                const hEl = el.querySelector('.js-fs-h');
+                const mEl = el.querySelector('.js-fs-m');
+                const sEl = el.querySelector('.js-fs-s');
+                if (hEl) hEl.textContent = String(h).padStart(2, '0');
+                if (mEl) mEl.textContent = String(m).padStart(2, '0');
+                if (sEl) sEl.textContent = String(s).padStart(2, '0');
+            });
+        }
+        tickFlashSale();
+        setInterval(tickFlashSale, 1000);
+    })();
     function copyVoucherCode(code, btn) {
         navigator.clipboard.writeText(code).then(function() {
             var origHTML = btn.innerHTML;

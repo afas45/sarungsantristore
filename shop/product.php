@@ -57,16 +57,18 @@ $productPricesAll = $stmtPrice->fetchAll();
 // Group by price type, then by min_qty
 $priceByType = [];
 foreach ($productPricesAll as $pp) {
+    if ((float)$pp['selling_price'] <= 0) continue;
     $priceByType[$pp['price_type']][] = [
         'label' => $pp['label'] ?? $pp['price_type'],
         'price_type' => $pp['price_type'],
-        'min_qty' => $pp['min_qty'],
-        'selling_price' => $pp['selling_price'],
+        'min_qty' => (int)$pp['min_qty'],
+        'selling_price' => (float)$pp['selling_price'],
     ];
 }
 
-// Use the price type matching the customer's type, fallback to Eceran
+// Use the price type matching the customer's type, fallback to Eceran / Umum
 $tiersToUse = $priceByType[$priceType] ?? $priceByType['Eceran'] ?? $priceByType['Umum'] ?? [];
+usort($tiersToUse, fn($a, $b) => (int)$a['min_qty'] <=> (int)$b['min_qty']);
 
 // Attach tiers to each variation (product-level prices, not variation-level)
 foreach ($variations as &$v) {
@@ -74,10 +76,17 @@ foreach ($variations as &$v) {
 }
 unset($v);
 
-// Add to cart
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $_POST['action'] === 'add_to_cart') {
-    $varId = (int)$_POST['variation_id'];
-    $qty = max(1, (int)$_POST['qty']);
+// Add to cart / Buy now
+$postAction = $_POST['action'] ?? '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($postAction, ['add_to_cart', 'buy_now'], true)) {
+    $varId = (int)($_POST['variation_id'] ?? 0);
+    $qty = max(1, (int)($_POST['qty'] ?? 1));
+
+    if ($varId <= 0) {
+        flashMessage('error', 'Varian produk tidak valid.');
+        redirect(BASE_URL . '/shop/product.php?id=' . $productId);
+        exit;
+    }
     
     if (!isset($_SESSION['shop_cart'])) $_SESSION['shop_cart'] = [];
     
@@ -95,8 +104,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $_POST['action'] === 'add_to_cart')
     $stmt = $db->prepare("SELECT stock_qty FROM product_variations WHERE id = ?");
     $stmt->execute([$varId]);
     $stockQty = $stmt->fetchColumn();
+
+    if ($stockQty === false || $stockQty <= 0) {
+        flashMessage('error', 'Stok produk sedang habis.');
+        redirect(BASE_URL . '/shop/product.php?id=' . $productId . '&var_id=' . $varId);
+        exit;
+    }
     
-    if ($stockQty !== false && ($existingQty + $qty) > $stockQty) {
+    if (($existingQty + $qty) > $stockQty) {
         flashMessage('error', 'Stok tidak mencukupi! Sisa stok: ' . $stockQty);
         redirect(BASE_URL . '/shop/product.php?id=' . $productId . '&var_id=' . $varId);
         exit;
@@ -129,6 +144,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $_POST['action'] === 'add_to_cart')
             }
         }
     }
+
+    if ($postAction === 'buy_now') {
+        redirect(BASE_URL . '/shop/checkout.php');
+    }
     
     flashMessage('success', 'Produk ditambahkan ke keranjang!');
     redirect(BASE_URL . '/shop/product.php?id=' . $productId . '&var_id=' . $varId);
@@ -160,6 +179,269 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
     <link rel="stylesheet" href="<?= ASSETS_URL ?>/css/ecommerce.css?v=<?= APP_VERSION ?>">
     <style>
         .product-description-text { line-height: 1.7; }
+
+        /* Tiered Price Checklist ("Beli lebih hemat") */
+        .tier-checklist-section { margin: 14px 0 18px; }
+        .tier-checklist-heading {
+            font-size: 0.9375rem;
+            font-weight: 700;
+            color: var(--gray-900);
+            margin-bottom: 10px;
+        }
+        .tier-checklist-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .tier-card {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 14px;
+            border: 1.5px solid #e5e7eb;
+            border-radius: 12px;
+            background: #ffffff;
+            cursor: pointer;
+            transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+            user-select: none;
+        }
+        .tier-card:hover:not(.disabled) {
+            border-color: #f59e0b;
+        }
+        .tier-card.selected {
+            border-color: #f59e0b;
+            background: #fffbeb;
+            box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25);
+        }
+        .tier-card.disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+            background: #f9fafb;
+        }
+        .tier-card-radio {
+            position: absolute;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .tier-radio-dot {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            border: 2px solid #cbd5e1;
+            flex-shrink: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: #ffffff;
+            transition: all 0.18s ease;
+        }
+        .tier-card.selected .tier-radio-dot {
+            border-color: #f59e0b;
+            background: #f59e0b;
+        }
+        .tier-card.selected .tier-radio-dot::after {
+            content: '';
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #ffffff;
+        }
+        .tier-card-info {
+            flex: 1;
+            min-width: 0;
+        }
+        .tier-card-title-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .tier-card-title {
+            font-size: 0.9375rem;
+            font-weight: 700;
+            color: var(--gray-900);
+        }
+        .tier-hemat-badge {
+            display: inline-flex;
+            align-items: center;
+            background: #0d7490;
+            color: #ffffff;
+            font-size: 0.6875rem;
+            font-weight: 800;
+            padding: 2px 8px;
+            border-radius: 999px;
+            letter-spacing: 0.02em;
+            text-transform: uppercase;
+        }
+        .tier-card-sub {
+            font-size: 0.8125rem;
+            font-weight: 600;
+            color: #b45309;
+            margin-top: 3px;
+        }
+        .tier-card-prices {
+            text-align: right;
+            flex-shrink: 0;
+        }
+        .tier-card-total {
+            font-size: 1rem;
+            font-weight: 800;
+            color: var(--gray-900);
+            white-space: nowrap;
+        }
+        .tier-card-strike {
+            font-size: 0.78rem;
+            font-weight: 500;
+            color: #9ca3af;
+            text-decoration: line-through;
+            margin-top: 2px;
+            white-space: nowrap;
+        }
+        .tier-checklist-note {
+            font-size: 0.75rem;
+            color: var(--gray-500);
+            margin-top: 8px;
+        }
+
+        /* Stepper & Action Buttons */
+        .qty-section { margin-bottom: 18px; }
+        .qty-label {
+            display: block;
+            font-weight: 700;
+            font-size: 0.9375rem;
+            color: var(--gray-900);
+            margin-bottom: 8px;
+        }
+        .qty-stepper {
+            display: inline-flex;
+            align-items: center;
+            border: 1px solid #d1d5db;
+            border-radius: 10px;
+            background: #ffffff;
+            overflow: hidden;
+        }
+        .qty-stepper button {
+            width: 38px;
+            height: 38px;
+            border: none;
+            background: transparent;
+            font-size: 1.15rem;
+            font-weight: 600;
+            color: var(--gray-700);
+            cursor: pointer;
+            transition: background 0.15s ease;
+        }
+        .qty-stepper button:hover { background: var(--gray-50); }
+        .qty-stepper input {
+            width: 56px;
+            height: 38px;
+            text-align: center;
+            border: none;
+            border-left: 1px solid #e5e7eb;
+            border-right: 1px solid #e5e7eb;
+            font-weight: 700;
+            font-size: 0.95rem;
+            color: var(--gray-900);
+            background: #ffffff;
+            outline: none;
+        }
+        .qty-stepper input::-webkit-outer-spin-button,
+        .qty-stepper input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+
+        .product-action-buttons {
+            display: flex;
+            flex-direction: row;
+            gap: 10px;
+        }
+        .btn-shop-action {
+            flex: 1;
+            min-width: 0;
+            min-height: 46px;
+            padding: 0 14px;
+            border: none;
+            border-radius: 999px;
+            font-size: 0.9375rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            white-space: nowrap;
+            transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+            font-family: var(--font-primary);
+        }
+        .btn-shop-action:hover:not(:disabled) {
+            filter: brightness(0.97);
+            transform: translateY(-1px);
+        }
+        .btn-shop-action:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        .btn-shop-cart {
+            background: linear-gradient(180deg, #fde047, #facc15);
+            color: #1f2937;
+            box-shadow: 0 2px 8px rgba(250, 204, 21, 0.35);
+        }
+        .btn-shop-buy {
+            background: linear-gradient(180deg, #fba938, #f97316);
+            color: #1f2937;
+            box-shadow: 0 2px 8px rgba(249, 115, 22, 0.3);
+        }
+
+        /* Flash Sale Banner on Product Detail */
+        .flash-sale-banner {
+            background: linear-gradient(135deg, #ea580c, #dc2626);
+            color: #ffffff;
+            border-radius: 12px;
+            padding: 10px 14px;
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            box-shadow: 0 4px 12px rgba(220, 38, 38, 0.22);
+        }
+        .flash-sale-title {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-weight: 800;
+            font-size: 0.9rem;
+            letter-spacing: 0.03em;
+        }
+        .flash-sale-timer {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.78rem;
+            font-weight: 700;
+        }
+        .flash-timer-box {
+            background: #111827;
+            color: #ffffff;
+            padding: 3px 6px;
+            border-radius: 6px;
+            font-family: var(--font-mono, monospace);
+            font-size: 0.8rem;
+            min-width: 26px;
+            text-align: center;
+        }
+
+        @media (max-width: 480px) {
+            .tier-card { padding: 10px 12px; gap: 10px; }
+            .tier-card-title { font-size: 0.875rem; }
+            .tier-card-total { font-size: 0.92rem; }
+            .tier-card-sub { font-size: 0.75rem; }
+            .product-action-buttons { gap: 8px; }
+            .btn-shop-action { font-size: 0.8125rem; padding: 0 10px; gap: 6px; }
+            .btn-shop-action svg { width: 16px; height: 16px; flex-shrink: 0; }
+        }
     </style>
 </head>
 <body>
@@ -246,12 +528,11 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
                     <p style="display: none; color: var(--gray-500); font-size: 0.875rem; margin-bottom: 16px;">SKU: <?= htmlspecialchars($product['sku'] ?? '-') ?></p>
                     
                     <!-- Variations & Pricing -->
-                    <form method="POST">
-                        <input type="hidden" name="action" value="add_to_cart">
-                        
+                    <form method="POST" id="productOrderForm">
                         <input type="hidden" name="variation_id" value="<?= $selectedVarId ?>">
                         
                         <!-- Tiered Pricing Display -->
+                        <?php $variationTiersData = []; $variationStockData = []; ?>
                         <?php foreach ($variations as $v): ?>
                             <?php 
                             $baseTierPrice = (float)($v['tiers'][0]['selling_price'] ?? 0);
@@ -283,15 +564,72 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
                                     $memberPromoNotice = $mPromo;
                                 }
                             }
+
+                            // Siapkan daftar tier lengkap beserta perbandingan hemat vs harga Ecer
+                            $tierItems = [];
+                            if (!empty($v['tiers'])) {
+                                $ecerTier = $v['tiers'][0];
+                                foreach ($v['tiers'] as $t) {
+                                    if ((int)$t['min_qty'] === 1 || in_array(strtolower(trim((string)$t['label'])), ['ecer', 'eceran'], true)) {
+                                        $ecerTier = $t;
+                                        break;
+                                    }
+                                }
+                                $ecerEffectiveUnit = getSellingPrice($v['id'], max(1, (int)$ecerTier['min_qty']), $priceType, $isMemberCustomer);
+
+                                foreach ($v['tiers'] as $t) {
+                                    $tMinQty = max(1, (int)$t['min_qty']);
+                                    $tEffectiveUnit = getSellingPrice($v['id'], $tMinQty, $priceType, $isMemberCustomer);
+                                    $tTotal = $tEffectiveUnit * $tMinQty;
+                                    $ecerRefTotal = $ecerEffectiveUnit * $tMinQty;
+                                    $hematAmount = max(0, $ecerRefTotal - $tTotal);
+                                    $hematPct = ($ecerEffectiveUnit > 0 && $tEffectiveUnit < $ecerEffectiveUnit)
+                                        ? (($ecerEffectiveUnit - $tEffectiveUnit) / $ecerEffectiveUnit * 100)
+                                        : 0;
+                                    $hematPctLabel = '';
+                                    if ($hematPct > 0) {
+                                        $hematPctLabel = ($hematPct < 1)
+                                            ? number_format($hematPct, 1, ',', '.') . '%'
+                                            : round($hematPct) . '%';
+                                    }
+                                    $tierItems[] = [
+                                        'label'           => $t['label'],
+                                        'min_qty'         => $tMinQty,
+                                        'raw_unit'        => (float)$t['selling_price'],
+                                        'unit_price'      => $tEffectiveUnit,
+                                        'total_price'     => $tTotal,
+                                        'ecer_ref_total'  => $ecerRefTotal,
+                                        'hemat_amount'    => $hematAmount,
+                                        'hemat_pct'       => $hematPct,
+                                        'hemat_pct_label' => $hematPctLabel,
+                                    ];
+                                }
+                            }
+                            $variationTiersData[(int)$v['id']] = $tierItems;
+                            $variationStockData[(int)$v['id']] = (int)$v['stock_qty'];
                             ?>
-                            <div class="tier-display" id="tiers-<?= $v['id'] ?>" style="<?= $v['id'] !== $selectedVarId ? 'display:none;' : '' ?> margin-bottom: 20px;">
+                            <div class="tier-display" id="tiers-<?= $v['id'] ?>" style="<?= $v['id'] !== $selectedVarId ? 'display:none;' : '' ?> margin-bottom: 16px;">
+                                <?php if (!empty($activePromo['is_flash_sale']) && !empty($activePromo['flash_sale_end'])): ?>
+                                    <div class="flash-sale-banner">
+                                        <div class="flash-sale-title">
+                                            <span>⚡</span>
+                                            <span>FLASH SALE</span>
+                                        </div>
+                                        <div class="flash-sale-timer" data-countdown-end="<?= htmlspecialchars(str_replace(' ', 'T', $activePromo['flash_sale_end'])) ?>">
+                                            <span>Berakhir dalam</span>
+                                            <span class="flash-timer-box js-cd-h">00</span>:
+                                            <span class="flash-timer-box js-cd-m">00</span>:
+                                            <span class="flash-timer-box js-cd-s">00</span>
+                                        </div>
+                                    </div>
+                                <?php endif; ?>
                                 <?php if (!empty($v['tiers'])): ?>
-                                    <div style="font-size: 1.75rem; font-weight: 800; color: <?= $hasPromo ? 'var(--danger)' : 'var(--primary-700)' ?>; margin-bottom: 12px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;">
+                                    <div style="font-size: 1.75rem; font-weight: 800; color: <?= $hasPromo ? 'var(--danger)' : 'var(--primary-700)' ?>; margin-bottom: 10px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;">
                                         <?php if ($hasPromo): ?>
-                                            <span style="font-size: 1.125rem; font-weight: 500; color: #9ca3af; text-decoration: line-through;">
+                                            <span style="font-size: 1.125rem; font-weight: 500; color: #9ca3af; text-decoration: line-through;" id="activeStrikePrice-<?= $v['id'] ?>">
                                                 <?= formatRupiah($baseTierPrice) ?>
                                             </span>
-                                            <span><?= formatRupiah($effectivePrice) ?></span>
+                                            <span id="activeUnitPrice-<?= $v['id'] ?>"><?= formatRupiah($effectivePrice) ?></span>
                                             <span style="background: var(--danger); color: #fff; font-size: 0.75rem; font-weight: 700; padding: 3px 8px; border-radius: 4px; vertical-align: middle;">
                                                 <?= $promoBadge ?>
                                             </span>
@@ -301,7 +639,7 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
                                                 </span>
                                             <?php endif; ?>
                                         <?php else: ?>
-                                            <?= formatRupiah($baseTierPrice) ?>
+                                            <span id="activeUnitPrice-<?= $v['id'] ?>"><?= formatRupiah($effectivePrice) ?></span>
                                         <?php endif; ?>
                                     </div>
 
@@ -313,46 +651,98 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
                                             </div>
                                         </div>
                                     <?php endif; ?>
+
+                                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size: 0.875rem; margin-bottom: 14px;">
+                                        <span style="color: <?= $v['stock_qty'] > 0 ? 'var(--success)' : 'var(--danger)' ?>; font-weight: 600;">
+                                            Stok : <?= number_format((int)$v['stock_qty'], 0, ',', '.') ?>
+                                        </span>
+                                        <span style="color: var(--gray-400);">|</span>
+                                        <span style="color: var(--gray-600); font-weight: 500;">
+                                            <strong><?= number_format((int)($v['sold_qty'] ?? 0), 0, ',', '.') ?></strong> Terjual
+                                        </span>
+                                    </div>
                                     
-                                    <?php if (count($v['tiers']) > 1): ?>
-                                        <div style="display: none; background: var(--gold-50); border: 1px solid var(--gold-200); border-radius: 8px; padding: 12px; margin-bottom: 12px;">
-                                            <div style="font-weight: 600; font-size: 0.8125rem; color: var(--gold-700); margin-bottom: 8px;">🏷️ Harga Grosir:</div>
-                                            <?php foreach ($v['tiers'] as $tier): ?>
-                                                <div style="display:flex; justify-content:space-between; padding: 4px 0; font-size: 0.875rem;">
-                                                    <span><?= htmlspecialchars($tier['label']) ?> (≥<?= $tier['min_qty'] ?> pcs)</span>
-                                                    <span class="text-bold"><?= formatRupiah($tier['selling_price']) ?></span>
-                                                </div>
-                                            <?php endforeach; ?>
+                                    <?php if (count($tierItems) > 1): ?>
+                                        <div class="tier-checklist-section">
+                                            <div class="tier-checklist-heading">Beli lebih hemat</div>
+                                            <div class="tier-checklist-list" data-var-id="<?= $v['id'] ?>">
+                                                <?php foreach ($tierItems as $tIdx => $ti):
+                                                    $isOutOfStockTier = ((int)$v['stock_qty'] <= 0 || $ti['min_qty'] > (int)$v['stock_qty']);
+                                                    $isDefaultSelected = ($tIdx === 0);
+                                                ?>
+                                                    <label class="tier-card<?= $isDefaultSelected ? ' selected' : '' ?><?= $isOutOfStockTier ? ' disabled' : '' ?>"
+                                                           data-min-qty="<?= $ti['min_qty'] ?>"
+                                                           data-unit-price="<?= $ti['unit_price'] ?>"
+                                                           data-var-id="<?= $v['id'] ?>"
+                                                           onclick="if(event.target.classList.contains('tier-card-radio')) return; selectTierCard(<?= $v['id'] ?>, <?= $ti['min_qty'] ?>, <?= $isOutOfStockTier ? 'true' : 'false' ?>)">
+                                                        <input type="radio"
+                                                               class="tier-card-radio"
+                                                               name="tier_choice_<?= $v['id'] ?>"
+                                                               value="<?= $ti['min_qty'] ?>"
+                                                               <?= $isDefaultSelected ? 'checked' : '' ?>
+                                                               <?= $isOutOfStockTier ? 'disabled' : '' ?>>
+                                                        <span class="tier-radio-dot" aria-hidden="true"></span>
+                                                        <div class="tier-card-info">
+                                                            <div class="tier-card-title-row">
+                                                                <span class="tier-card-title"><?= number_format($ti['min_qty'], 0, ',', '.') ?> pcs</span>
+                                                                <?php if ($ti['hemat_pct_label'] !== ''): ?>
+                                                                    <span class="tier-hemat-badge">HEMAT <?= $ti['hemat_pct_label'] ?></span>
+                                                                <?php endif; ?>
+                                                            </div>
+                                                            <div class="tier-card-sub">
+                                                                <?php if ($ti['hemat_amount'] > 0): ?>
+                                                                    <?= formatRupiah($ti['unit_price']) ?> / pcs · Hemat <?= formatRupiah($ti['hemat_amount']) ?>
+                                                                <?php elseif ($isOutOfStockTier && (int)$v['stock_qty'] > 0): ?>
+                                                                    <?= formatRupiah($ti['unit_price']) ?> / pcs · Stok tersisa <?= number_format((int)$v['stock_qty'], 0, ',', '.') ?> pcs
+                                                                <?php else: ?>
+                                                                    <?= formatRupiah($ti['unit_price']) ?> / pcs · min. <?= number_format($ti['min_qty'], 0, ',', '.') ?> pcs
+                                                                <?php endif; ?>
+                                                            </div>
+                                                        </div>
+                                                        <div class="tier-card-prices">
+                                                            <div class="tier-card-total"><?= formatRupiah($ti['total_price']) ?></div>
+                                                            <?php if ($ti['hemat_amount'] > 0): ?>
+                                                                <div class="tier-card-strike"><?= formatRupiah($ti['ecer_ref_total']) ?></div>
+                                                            <?php endif; ?>
+                                                        </div>
+                                                    </label>
+                                                <?php endforeach; ?>
+                                            </div>
+                                            <div class="tier-checklist-note">Potongan otomatis diterapkan di keranjang.</div>
                                         </div>
                                     <?php endif; ?>
+                                <?php else: ?>
+                                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size: 0.875rem; margin-bottom: 16px;">
+                                        <span style="color: <?= $v['stock_qty'] > 0 ? 'var(--success)' : 'var(--danger)' ?>; font-weight: 600;">
+                                            Stok : <?= number_format((int)$v['stock_qty'], 0, ',', '.') ?>
+                                        </span>
+                                        <span style="color: var(--gray-400);">|</span>
+                                        <span style="color: var(--gray-600); font-weight: 500;">
+                                            <strong><?= number_format((int)($v['sold_qty'] ?? 0), 0, ',', '.') ?></strong> Terjual
+                                        </span>
+                                    </div>
                                 <?php endif; ?>
-                                
-                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size: 0.875rem; margin-bottom: 16px;">
-                                    <span style="color: <?= $v['stock_qty'] > 0 ? 'var(--success)' : 'var(--danger)' ?>; font-weight: 600;">
-                                        Stok : <?= number_format((int)$v['stock_qty'], 0, ',', '.') ?>
-                                    </span>
-                                    <span style="color: var(--gray-400);">|</span>
-                                    <span style="color: var(--gray-600); font-weight: 500;">
-                                        <strong><?= number_format((int)($v['sold_qty'] ?? 0), 0, ',', '.') ?></strong> Terjual
-                                    </span>
-                                </div>
                             </div>
                         <?php endforeach; ?>
                         
                         <!-- Quantity -->
-                        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 20px;">
-                            <label style="font-weight: 600; font-size: 0.875rem;">Jumlah:</label>
-                            <div style="display:flex; align-items:center; gap:4px;">
-                                <button type="button" onclick="changeQty(-1)" style="width:36px;height:36px;border:1px solid var(--border-color);border-radius:8px;background:var(--gray-50);font-size:1.25rem;cursor:pointer;">−</button>
-                                <input type="number" name="qty" id="productQty" value="1" min="1" style="width:60px;text-align:center;border:1px solid var(--border-color);border-radius:8px;padding:8px;font-weight:600;font-size:1rem;">
-                                <button type="button" onclick="changeQty(1)" style="width:36px;height:36px;border:1px solid var(--border-color);border-radius:8px;background:var(--gray-50);font-size:1.25rem;cursor:pointer;">+</button>
+                        <?php $selectedStockQty = (int)($variations[$selectedIndex]['stock_qty'] ?? 0); ?>
+                        <div class="qty-section">
+                            <label for="productQty" class="qty-label">Jumlah</label>
+                            <div class="qty-stepper">
+                                <button type="button" onclick="changeQty(-1)" aria-label="Kurangi jumlah">−</button>
+                                <input type="number" name="qty" id="productQty" value="1" min="1" <?= $selectedStockQty > 0 ? 'max="' . $selectedStockQty . '"' : '' ?> oninput="syncTierFromQty()">
+                                <button type="button" onclick="changeQty(1)" aria-label="Tambah jumlah">+</button>
                             </div>
                         </div>
                         
-                        <div style="display: flex; gap: 8px;">
-                            <button type="submit" class="btn btn-primary btn-lg" <?= ($variations[0]['stock_qty'] ?? 0) <= 0 ? 'disabled' : '' ?> style="flex:1;">
+                        <div class="product-action-buttons">
+                            <button type="submit" name="action" value="add_to_cart" id="btnAddToCart" class="btn-shop-action btn-shop-cart" <?= $selectedStockQty <= 0 ? 'disabled' : '' ?>>
                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
-                                Tambah ke Keranjang
+                                Masukkan Keranjang
+                            </button>
+                            <button type="submit" name="action" value="buy_now" id="btnBuyNow" class="btn-shop-action btn-shop-buy" <?= $selectedStockQty <= 0 ? 'disabled' : '' ?>>
+                                Beli Sekarang
                             </button>
                         </div>
                     </form>
@@ -377,9 +767,85 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
     <div class="toast-container" id="toastContainer"></div>
     <script src="<?= ASSETS_URL ?>/js/app.js"></script>
     <script>
+    const variationTiersMap = <?= json_encode($variationTiersData ?? []) ?>;
+    const variationStockMap = <?= json_encode($variationStockData ?? []) ?>;
+
+    function formatIdr(num) {
+        return 'Rp ' + Math.round(num).toLocaleString('id-ID');
+    }
+
+    function getActiveVarId() {
+        const varInput = document.querySelector('input[name="variation_id"]');
+        return varInput ? parseInt(varInput.value || '0', 10) : 0;
+    }
+
+    function selectTierCard(varId, minQty, isDisabled) {
+        if (isDisabled) return;
+        const input = document.getElementById('productQty');
+        if (input) {
+            input.value = Math.max(1, parseInt(minQty || 1, 10));
+        }
+        syncTierFromQty(varId);
+    }
+
+    function syncTierFromQty(overrideVarId) {
+        const varId = overrideVarId || getActiveVarId();
+        const input = document.getElementById('productQty');
+        if (!input) return;
+
+        let qty = parseInt(input.value || '1', 10);
+        if (isNaN(qty) || qty < 1) qty = 1;
+
+        const maxStock = parseInt(variationStockMap[varId] ?? 0, 10);
+        if (maxStock > 0 && qty > maxStock) {
+            qty = maxStock;
+            input.value = qty;
+        }
+
+        const tiers = variationTiersMap[varId] || [];
+        let activeTier = tiers[0] || null;
+        for (const t of tiers) {
+            if (qty >= parseInt(t.min_qty, 10)) {
+                activeTier = t;
+            }
+        }
+
+        const listEl = document.querySelector(`.tier-checklist-list[data-var-id="${varId}"]`);
+        if (listEl && activeTier) {
+            listEl.querySelectorAll('.tier-card').forEach(card => {
+                const cardQty = parseInt(card.getAttribute('data-min-qty') || '1', 10);
+                const isMatch = (cardQty === parseInt(activeTier.min_qty, 10));
+                card.classList.toggle('selected', isMatch);
+                const radio = card.querySelector('.tier-card-radio');
+                if (radio) radio.checked = isMatch;
+            });
+        }
+
+        const priceEl = document.getElementById('activeUnitPrice-' + varId);
+        if (priceEl && activeTier) {
+            priceEl.textContent = formatIdr(activeTier.unit_price);
+        }
+        const strikeEl = document.getElementById('activeStrikePrice-' + varId);
+        if (strikeEl && activeTier) {
+            if (activeTier.raw_unit > activeTier.unit_price) {
+                strikeEl.textContent = formatIdr(activeTier.raw_unit);
+                strikeEl.style.display = '';
+            } else {
+                strikeEl.style.display = 'none';
+            }
+        }
+    }
+
     function changeQty(delta) {
         const input = document.getElementById('productQty');
-        input.value = Math.max(1, parseInt(input.value || 1) + delta);
+        const varId = getActiveVarId();
+        const maxStock = parseInt(variationStockMap[varId] ?? 0, 10);
+        let nextVal = Math.max(1, parseInt(input.value || 1, 10) + delta);
+        if (maxStock > 0 && nextVal > maxStock) {
+            nextVal = maxStock;
+        }
+        input.value = nextVal;
+        syncTierFromQty(varId);
     }
     
     function showTiers(varId) {
@@ -392,6 +858,18 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
         if (event && event.target && event.target.closest('label')) {
             event.target.closest('label').querySelector('.var-btn').style.borderColor = 'var(--primary-500)';
         }
+
+        const stock = parseInt(variationStockMap[varId] ?? 0, 10);
+        const qtyInput = document.getElementById('productQty');
+        if (qtyInput) {
+            if (stock > 0) qtyInput.setAttribute('max', stock);
+            else qtyInput.removeAttribute('max');
+        }
+        ['btnAddToCart', 'btnBuyNow'].forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (btn) btn.disabled = (stock <= 0);
+        });
+        syncTierFromQty(varId);
         
         // Update gallery
         renderGallery(varId);
@@ -497,6 +975,29 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
             galleryParent.addEventListener('mouseleave', startAutoSlide);
         }
         startAutoSlide();
+
+        // Flash sale countdown timers
+        function updateFlashCountdowns() {
+            const now = Date.now();
+            document.querySelectorAll('[data-countdown-end]').forEach(el => {
+                const endStr = el.getAttribute('data-countdown-end');
+                const endMs = new Date(endStr).getTime();
+                if (isNaN(endMs)) return;
+                let diff = Math.max(0, Math.floor((endMs - now) / 1000));
+                const h = Math.floor(diff / 3600);
+                diff %= 3600;
+                const m = Math.floor(diff / 60);
+                const s = diff % 60;
+                const hEl = el.querySelector('.js-cd-h');
+                const mEl = el.querySelector('.js-cd-m');
+                const sEl = el.querySelector('.js-cd-s');
+                if (hEl) hEl.textContent = String(h).padStart(2, '0');
+                if (mEl) mEl.textContent = String(m).padStart(2, '0');
+                if (sEl) sEl.textContent = String(s).padStart(2, '0');
+            });
+        }
+        updateFlashCountdowns();
+        setInterval(updateFlashCountdowns, 1000);
     });
     
     </script>

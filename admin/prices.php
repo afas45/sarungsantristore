@@ -471,6 +471,12 @@ include INCLUDES_PATH . '/header.php';
         <?php if ($search || $filterCategory): ?>
         <a href="<?= BASE_URL ?>/admin/prices.php" class="btn btn-ghost">✕ Reset</a>
         <?php endif; ?>
+        <?php if (hasPermission('menu_impor_harga')): ?>
+        <a href="<?= BASE_URL ?>/admin/import_prices.php" class="btn btn-outline" style="gap:8px; color:darkgreen; border-color:darkgreen;" title="Impor harga & Min. Qty produk dari CSV">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Impor Harga (CSV)
+        </a>
+        <?php endif; ?>
         <a href="?export=1" class="btn btn-outline" style="gap:8px; color:darkred; border-color:darkred;" title="Unduh semua harga produk dari menu produk tanpa terkecuali">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             Ekspor Harga (CSV)
