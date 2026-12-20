@@ -22,12 +22,7 @@ uploads/uploads/**
 !uploads/.htaccess
 !uploads/*/.gitkeep
 
-# Symlink / duplikat uploads di assets
-assets/uploads/categories/*
-assets/uploads/products/*
-assets/uploads/settings/*
-assets/uploads/variants/*
-!assets/uploads/*/.gitkeep
+
 
 # === File Temporary & Scratch ===
 scratch/

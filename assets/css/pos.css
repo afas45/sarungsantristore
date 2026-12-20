@@ -23,7 +23,7 @@ body.hide-empty-stock .pos-product-card.out-of-stock {
 }
 
 .pos-header {
-    background: linear-gradient(135deg, var(--primary-900) 0%, var(--primary-800) 50%, var(--primary-700) 100%);
+    background: var(--primary-900);
     color: #fff;
     padding: 12px 20px;
     display: flex;
