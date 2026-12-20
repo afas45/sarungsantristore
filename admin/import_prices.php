@@ -47,6 +47,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         redirect(BASE_URL . '/admin/import_prices.php');
     }
+
+    if (($_POST['action'] ?? '') === 'clear_all_prices') {
+        try {
+            $totalBefore = (int)$db->query("SELECT COUNT(*) FROM product_prices")->fetchColumn();
+            if ($totalBefore === 0) {
+                flashMessage('info', 'Data harga produk sudah kosong.');
+            } else {
+                $db->exec("DELETE FROM product_prices");
+                logActivity('Hapus', 'Harga Produk', "Kosongkan seluruh harga produk ({$totalBefore} data)");
+                flashMessage('success', "Berhasil mengosongkan seluruh harga produk (<strong>{$totalBefore}</strong> data harga dihapus). Data produk, stok, dan HPP tetap aman.");
+            }
+        } catch (PDOException $e) {
+            flashMessage('error', 'Gagal mengosongkan harga produk: ' . $e->getMessage());
+        }
+        redirect(BASE_URL . '/admin/import_prices.php');
+    }
 }
 
 // =============================================
@@ -249,6 +265,7 @@ $priceTypes = $db->query("
     SELECT * FROM price_types
     ORDER BY CASE WHEN name = 'Reseller' THEN 0 WHEN name = 'Umum' THEN 1 ELSE 2 END, id ASC
 ")->fetchAll();
+$totalPriceRows = (int)$db->query("SELECT COUNT(*) FROM product_prices")->fetchColumn();
 
 // Ambil error detail dari session jika ada
 $importDetailErrors = $_SESSION['import_price_errors'] ?? [];
@@ -266,13 +283,21 @@ include INCLUDES_PATH . '/header.php';
 .ip-hint { font-size: 0.8rem; color: var(--gray-500); line-height: 1.55; }
 .ip-hint code { background: var(--gray-100); padding: 1px 5px; border-radius: 4px; font-size: 0.78rem; }
 .pt-badge-sys { background: var(--primary-100); color: var(--primary-700); padding: 2px 7px; border-radius: 4px; font-size: 0.68rem; font-weight: 600; margin-left: 6px; }
+.pt-table th { height: 42px; padding: 8px 12px; vertical-align: middle; }
+.pt-table tbody tr { height: 48px; }
+.pt-table td { height: 48px; padding: 8px 12px; vertical-align: middle; box-sizing: border-box; }
 </style>
 
 <div class="container">
 
     <!-- ===== TOOLBAR ===== -->
-    <div class="toolbar">
+    <div class="toolbar" style="gap:10px; flex-wrap:wrap;">
         <div style="flex:1;"></div>
+
+        <button type="button" class="btn btn-outline" onclick="openModal('modalClearPrices')" style="gap:8px; color:var(--danger); border-color:var(--danger);" <?= $totalPriceRows === 0 ? 'disabled' : '' ?> title="Hapus seluruh data harga jual produk">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+            Kosongkan Harga<?= $totalPriceRows > 0 ? ' (' . number_format($totalPriceRows, 0, ',', '.') . ')' : '' ?>
+        </button>
 
         <a href="?export=1" class="btn btn-outline" style="gap:8px; color:darkred; border-color:darkred;">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -382,7 +407,7 @@ include INCLUDES_PATH . '/header.php';
 
                 <!-- Tabel Tipe Harga -->
                 <div style="flex:2; min-width:min(280px,100%); border:1px solid var(--border-color); border-radius:8px; overflow:hidden;">
-                    <table class="table" style="margin:0;">
+                    <table class="table pt-table" style="margin:0;">
                         <thead style="background:var(--gray-50);">
                             <tr>
                                 <th style="width:50px;">ID</th>
@@ -423,6 +448,31 @@ include INCLUDES_PATH . '/header.php';
         </div>
     </div>
 
+</div>
+
+<!-- ===== MODAL KONFIRMASI KOSONGKAN HARGA ===== -->
+<div class="modal-overlay" id="modalClearPrices">
+    <div class="modal" style="max-width:460px;">
+        <div class="modal-header">
+            <h3 class="modal-title" style="color:var(--danger);">Kosongkan Semua Harga Produk</h3>
+            <button type="button" class="modal-close" onclick="closeModal('modalClearPrices')">&times;</button>
+        </div>
+        <form method="POST">
+            <input type="hidden" name="action" value="clear_all_prices">
+            <div class="modal-body">
+                <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px 14px; border-radius:8px; font-size:0.85rem; line-height:1.5; margin-bottom:12px;">
+                    <strong>Peringatan:</strong> Tindakan ini akan menghapus seluruh data harga jual produk (<strong><?= number_format($totalPriceRows, 0, ',', '.') ?></strong> baris di tabel harga) secara permanen.
+                </div>
+                <p style="font-size:0.82rem; color:var(--gray-600); margin:0;">
+                    Data produk, varian, stok, kategori, dan HPP (modal) <strong>tidak akan dihapus</strong>. Anda dapat mengisi kembali harga lewat <strong>Impor Harga (CSV)</strong> atau menu <strong>Harga Produk</strong>.
+                </p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal('modalClearPrices')">Batal</button>
+                <button type="submit" class="btn" style="background:var(--danger); color:#fff; border-color:var(--danger);">Ya, Kosongkan Harga</button>
+            </div>
+        </form>
+    </div>
 </div>
 
 <?php include INCLUDES_PATH . '/footer.php'; ?>

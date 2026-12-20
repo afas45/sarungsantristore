@@ -366,9 +366,13 @@ include INCLUDES_PATH . '/header.php';
         min-height: 44px;
     }
 }
+.price-table thead tr {
+    height: 44px;
+}
 .price-table th {
     background: var(--gray-50);
     padding: 8px 12px;
+    height: 44px;
     text-align: left;
     font-size: 0.75rem;
     font-weight: 600;
@@ -378,24 +382,31 @@ include INCLUDES_PATH . '/header.php';
     border-bottom: 2px solid var(--border-color);
     white-space: nowrap;
     width: 1%;
+    vertical-align: middle;
+    box-sizing: border-box;
     position: sticky;
     top: 0;
     z-index: 2;
 }
 .price-table th.col-price { text-align: center; }
+.price-table tbody tr {
+    height: 60px;
+    transition: background var(--transition-fast);
+}
 .price-table td {
     padding: 8px 12px;
+    height: 60px;
     border-bottom: 1px solid var(--border-color);
     vertical-align: middle;
     white-space: nowrap;
     width: 1%;
+    box-sizing: border-box;
 }
-.price-table tbody tr { transition: background var(--transition-fast); }
 .price-table tbody tr:hover { background: #fdf9f7; }
 .price-table tbody tr:last-child td { border-bottom: none; }
 
 /* Product cell */
-.prod-cell { display: flex; align-items: center; gap: 10px; }
+.prod-cell { display: flex; align-items: center; gap: 10px; height: 42px; }
 .prod-thumb {
     width: 38px; height: 38px; border-radius: 8px;
     object-fit: cover; border: 1px solid var(--border-color); flex-shrink: 0;
@@ -405,17 +416,19 @@ include INCLUDES_PATH . '/header.php';
     background: var(--primary-50); display: flex; align-items: center;
     justify-content: center; flex-shrink: 0; color: var(--primary-300);
 }
-.prod-name { font-weight: 700; color: var(--gray-800); font-size: 0.85rem; }
-.prod-meta { font-size: 0.7rem; color: var(--gray-400); margin-top: 1px; }
+.prod-name { font-weight: 700; color: var(--gray-800); font-size: 0.85rem; line-height: 1.25; }
+.prod-meta { font-size: 0.7rem; color: var(--gray-400); margin-top: 2px; line-height: 1.25; }
 .sku-code { font-weight: 700; font-size: 0.85rem; color: var(--gray-800); }
 
 /* Price cell */
 .price-cell-inner {
-    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; min-height: 42px;
 }
 .price-val {
     font-weight: 700; font-size: 0.8rem; color: var(--gray-800);
-    cursor: pointer; padding: 4px 8px; border-radius: 7px;
+    cursor: pointer; padding: 2px 8px; border-radius: 7px;
+    line-height: 1.3;
     transition: background var(--transition-fast);
     white-space: nowrap;
 }
@@ -423,14 +436,14 @@ include INCLUDES_PATH . '/header.php';
 .price-val.empty { color: var(--gray-300); font-weight: 400; font-size: 0.72rem; }
 .margin-badge {
     font-size: 0.62rem; font-weight: 700; padding: 1px 5px;
-    border-radius: 4px; white-space: nowrap;
+    border-radius: 4px; white-space: nowrap; line-height: 1.3;
 }
 .margin-pos { background: #f0fdf4; color: #15803d; }
 .margin-neg { background: #fef2f2; color: #dc2626; }
 .margin-zero { background: var(--gray-100); color: var(--gray-500); }
 
 /* Inline edit */
-.price-inline-form { display: none; gap: 4px; align-items: center; }
+.price-inline-form { display: none; gap: 4px; align-items: center; justify-content: center; min-height: 42px; }
 .price-inline-input {
     width: 100px; padding: 4px 8px; border: 1.5px solid var(--primary-400);
     border-radius: 6px; font-size: 0.78rem; font-weight: 600; text-align: right;
@@ -471,16 +484,7 @@ include INCLUDES_PATH . '/header.php';
         <?php if ($search || $filterCategory): ?>
         <a href="<?= BASE_URL ?>/admin/prices.php" class="btn btn-ghost">✕ Reset</a>
         <?php endif; ?>
-        <?php if (hasPermission('menu_impor_harga')): ?>
-        <a href="<?= BASE_URL ?>/admin/import_prices.php" class="btn btn-outline" style="gap:8px; color:darkgreen; border-color:darkgreen;" title="Impor harga & Min. Qty produk dari CSV">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Impor Harga (CSV)
-        </a>
-        <?php endif; ?>
-        <a href="?export=1" class="btn btn-outline" style="gap:8px; color:darkred; border-color:darkred;" title="Unduh semua harga produk dari menu produk tanpa terkecuali">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            Ekspor Harga (CSV)
-        </a>
+    
     </div>
 </div>
 
@@ -832,7 +836,7 @@ function addPriceRow(data = {}) {
 
     const row = document.createElement('div');
     row.id = `priceInputRow${i}`;
-    row.style.cssText = 'display:grid; grid-template-columns: 1.5fr 1fr 0.8fr 1.5fr 80px 30px; gap:8px; align-items:center; margin-bottom:8px;';
+    row.style.cssText = 'display:grid; grid-template-columns: 1.5fr 1fr 0.8fr 1.5fr 80px 30px; gap:8px; align-items:center; margin-bottom:8px; min-height:40px;';
     row.innerHTML = `
         <input list="labelSuggestions" name="label[]" class="form-control" value="${escHtml(data.label || '')}" placeholder="Eceran / Grosir..." style="font-size:0.82rem;">
         <select name="price_type_id[]" class="form-control" style="font-size:0.82rem;">${priceTypeOptions}</select>
