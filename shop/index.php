@@ -1335,8 +1335,8 @@ function getCategoryIcon($name) {
         <footer class="shop-footer">
             <div class="shop-footer-inner">
                 <div class="footer-col-brand">
-                    <h4 style="display: flex; align-items: center; gap: 8px;" class="footer-brand-title">
-                        <img src="<?= BASE_URL ?>/assets/img/logo_s.png" alt="Logo" loading="lazy" decoding="async" style="width: 24px; height: 24px;">
+                    <h4 style="display: flex; align-items: center; gap: 10px;" class="footer-brand-title">
+                        <img src="<?= ASSETS_URL ?>/img/logo_header.png" alt="Logo" loading="lazy" decoding="async" style="width: 36px; height: 36px; object-fit: contain; border-radius: 4px;">
                         <?= $storeName ?>
                     </h4>
                     <p style="margin-top: -10px; margin-bottom: 2px; font-size: 0.85rem; color: #a1a1aa;">Pusat Sarung & Fashion Santri</p>
