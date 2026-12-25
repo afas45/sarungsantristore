@@ -118,7 +118,7 @@ $stmt = $db->prepare("
         p.sku AS prod_sku,
         c.name AS category_name,
         pv.id AS var_id, pv.sku AS var_sku, pv.variation_name,
-        (SELECT GREATEST(0, COALESCE(SUM(ib.quantity - ib.reserved_ecommerce_qty), 0)) FROM inventory_balances ib WHERE ib.product_variation_id = pv.id AND ib.location_id IN ($catWhId, $catShId)) AS stock_qty,
+        GREATEST(0, COALESCE((SELECT SUM(ib.quantity - ib.reserved_ecommerce_qty) FROM inventory_balances ib WHERE ib.product_variation_id = pv.id AND ib.location_id IN ($catWhId, $catShId)), pv.stock_qty, 0)) AS stock_qty,
         pv.image AS var_image, pv.image2 AS var_image2,
         {$soldVarSql} AS sold_qty,
         COALESCE(

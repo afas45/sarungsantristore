@@ -70,6 +70,7 @@ if (!empty($_SESSION['shop_cart'])) {
             continue;
         }
         
+        $bdCart = getVariationStockBreakdown($db, (int)$var['id']);
         $unitPrice = getSellingPrice($var['id'], $item['qty'], $priceTypeUser, $isCustomerMember);
         $subtotal = $unitPrice * $item['qty'];
         $cartTotal += $subtotal;
@@ -79,7 +80,7 @@ if (!empty($_SESSION['shop_cart'])) {
             'product_name' => $var['product_name'],
             'variation_name' => $var['variation_name'],
             'image' => $var['image'] ?: $var['prod_image'],
-            'stock_qty' => $var['stock_qty'],
+            'stock_qty' => (int)$bdCart['ecommerce_available_qty'],
             'qty' => $item['qty'],
             'unit_price' => $unitPrice,
             'subtotal' => $subtotal,

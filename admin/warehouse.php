@@ -37,13 +37,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $direction = strtoupper(sanitize($_POST['direction'] ?? 'TO_SHELF'));
             $varIds    = $_POST['variation_id'] ?? [];
             $qtys      = $_POST['qty'] ?? [];
-            $items     = [];
+            $itemsMap  = [];
             foreach ($varIds as $i => $vid) {
                 $vid = (int)$vid;
                 $q   = (int)($qtys[$i] ?? 0);
                 if ($vid > 0 && $q > 0) {
-                    $items[] = ['variation_id' => $vid, 'qty' => $q];
+                    $itemsMap[$vid] = ($itemsMap[$vid] ?? 0) + $q;
                 }
+            }
+            $items = [];
+            foreach ($itemsMap as $vid => $q) {
+                $items[] = ['variation_id' => $vid, 'qty' => $q];
+            }
+            if (empty($items)) {
+                throw new Exception('Pilih minimal 1 varian dengan jumlah transfer lebih dari 0.');
             }
             if ($refCode === '') {
                 $refCode = ($direction === 'TO_WAREHOUSE' ? 'TRF-WH-' : 'TRF-SH-') . date('Ymd-His');
@@ -533,6 +540,111 @@ include INCLUDES_PATH . '/header.php';
 .wh-dir-name { font-weight: 700; font-size: 0.88rem; color: var(--gray-900); }
 .wh-dir-hint { font-size: 0.74rem; color: var(--gray-500); margin-top: 1px; }
 
+/* Bulk Transfer Table */
+.wh-trf-toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.wh-trf-bulkbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--gray-50);
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-sm);
+    padding: 8px 12px;
+}
+.wh-trf-scroll {
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-sm);
+    max-height: 460px;
+    overflow: auto;
+}
+.wh-trf-table {
+    margin: 0;
+    width: 100%;
+    font-size: 0.82rem;
+}
+.wh-trf-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: #fdf8f6;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    padding: 9px 10px !important;
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+.wh-trf-table tbody td {
+    padding: 8px 10px !important;
+    vertical-align: middle;
+}
+.wh-trf-table tbody tr.is-picked {
+    background: #fffaf5;
+}
+.wh-trf-table tbody tr.is-invalid {
+    background: #fef2f2;
+}
+.wh-trf-qty-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.wh-trf-qty-input {
+    width: 68px;
+    padding: 4px 6px !important;
+    text-align: center;
+    font-weight: 700;
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+}
+.wh-trf-max-btn {
+    border: 1px solid var(--border-color);
+    background: #fff;
+    color: var(--primary-700);
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 4px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    line-height: 1;
+}
+.wh-trf-max-btn:hover {
+    background: var(--primary-50);
+    border-color: var(--primary-500);
+}
+.wh-trf-cart {
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--gray-50);
+}
+.wh-trf-cart-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px dashed var(--border-color);
+    font-size: 0.76rem;
+}
+.wh-trf-cart-item:last-child { border-bottom: none; }
+.wh-trf-cart-del {
+    border: none;
+    background: none;
+    color: var(--gray-400);
+    cursor: pointer;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 0 2px;
+}
+.wh-trf-cart-del:hover { color: var(--danger); }
+
 .wh-rows-box {
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius-sm);
@@ -797,51 +909,111 @@ include INCLUDES_PATH . '/header.php';
 </div>
 
 <?php elseif ($activeTab === 'transfer'): ?>
-<!-- ========== TAB 2: TRANSFER DUA ARAH ========== -->
-<form method="POST" id="formTransfer" class="wh-split">
+<!-- ========== TAB 2: TRANSFER STOK MASSAL (DUA ARAH) ========== -->
+<?php
+$trfProductList = [];
+foreach ($allVars as $tv) {
+    $pid = (int)$tv['product_id'];
+    if (!isset($trfProductList[$pid])) {
+        $trfProductList[$pid] = $tv['product_name'];
+    }
+}
+asort($trfProductList);
+?>
+<form method="POST" id="formTransfer" class="wh-split" onsubmit="return submitBulkTransfer(this);">
     <input type="hidden" name="action" value="transfer">
     <input type="hidden" name="return_tab" value="transfer">
     <input type="hidden" name="idempotency_key" value="<?= htmlspecialchars($formIdemKeyTransfer) ?>">
     <input type="hidden" name="direction" id="transferDirection" value="TO_SHELF">
+    <div id="trfHiddenInputs"></div>
 
     <div class="card">
         <div class="card-header">
             <div>
-                <h3 class="card-title" style="margin:0;">Transfer Stok</h3>
-                <div class="text-xs text-muted" style="margin-top:2px;">Pindahkan stok dua arah antara Gudang dan Rak Toko.</div>
+                <h3 class="card-title" style="margin:0;">Transfer Stok Massal</h3>
+                <div class="text-xs text-muted" style="margin-top:2px;">Cari atau pilih produk, lalu isi jumlah transfer langsung di beberapa varian sekaligus.</div>
             </div>
         </div>
-        <div class="card-body" style="display:flex; flex-direction:column; gap:18px;">
+        <div class="card-body" style="display:flex; flex-direction:column; gap:14px;">
+            <!-- Arah Transfer -->
             <div>
-                <label class="form-label" style="margin-bottom:8px;">Arah Transfer</label>
+                <label class="form-label" style="margin-bottom:6px;">Arah Transfer</label>
                 <div class="wh-dir-grid">
                     <button type="button" class="wh-dir-btn active" data-dir="TO_SHELF" onclick="setTransferDirection('TO_SHELF')">
                         <div class="wh-dir-icon"><i data-lucide="arrow-right" style="width:18px;height:18px;"></i></div>
                         <div>
                             <div class="wh-dir-name">Gudang → Rak Toko</div>
-                            <div class="wh-dir-hint">Isi stok untuk dijual di Kasir</div>
+                            <div class="wh-dir-hint">Restock Rak agar bisa dijual di Kasir</div>
                         </div>
                     </button>
                     <button type="button" class="wh-dir-btn" data-dir="TO_WAREHOUSE" onclick="setTransferDirection('TO_WAREHOUSE')">
                         <div class="wh-dir-icon"><i data-lucide="arrow-left" style="width:18px;height:18px;"></i></div>
                         <div>
                             <div class="wh-dir-name">Rak Toko → Gudang</div>
-                            <div class="wh-dir-hint">Tarik stok kembali ke Gudang</div>
+                            <div class="wh-dir-hint">Tarik balik stok dari Rak ke Gudang</div>
                         </div>
                     </button>
                 </div>
             </div>
 
-            <div>
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                    <label class="form-label" style="margin:0;">Daftar Item</label>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="addTransferRow()" style="gap:5px;">
-                        <i data-lucide="plus" style="width:14px;height:14px;"></i> Tambah Item
-                    </button>
+            <!-- Filter & Pencarian -->
+            <div class="wh-trf-toolbar">
+                <div class="search-box" style="flex:1; min-width:190px; margin:0;">
+                    <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    </svg>
+                    <input type="text" id="trfSearch" class="form-control" placeholder="Cari produk, SKU, varian..." oninput="renderBulkTransferTable()">
                 </div>
-                <div id="transferRows" class="wh-rows-box"></div>
+                <select id="trfProductFilter" class="form-control" style="max-width:210px; min-width:160px;" onchange="renderBulkTransferTable()">
+                    <option value="0">Semua Produk</option>
+                    <?php foreach ($trfProductList as $pid => $pname): ?>
+                        <option value="<?= $pid ?>"><?= htmlspecialchars($pname) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <div class="wh-seg" id="trfModeSeg">
+                    <a href="javascript:void(0)" data-mode="has_stock" class="active" onclick="setTrfFilterMode('has_stock')">Ada Stok</a>
+                    <a href="javascript:void(0)" data-mode="critical" class="danger" onclick="setTrfFilterMode('critical')">Rak Kritis</a>
+                    <a href="javascript:void(0)" data-mode="picked" onclick="setTrfFilterMode('picked')">Dipilih (<span id="trfPickedChip">0</span>)</a>
+                    <a href="javascript:void(0)" data-mode="all" onclick="setTrfFilterMode('all')">Semua</a>
+                </div>
             </div>
 
+            <!-- Baris Aksi Massal -->
+            <div class="wh-trf-bulkbar">
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                    <button type="button" class="btn btn-sm btn-outline" onclick="bulkFillVisibleMax()" style="font-size:0.75rem;">Isi Semua Max</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="btnFillShortage" onclick="bulkFillShortage()" style="font-size:0.75rem;" title="Isi qty agar stok Rak mencapai Min. Stok">Tutup Kurang Min.</button>
+                    <div style="display:inline-flex; align-items:center; gap:4px; margin-left:4px;">
+                        <input type="number" id="trfBatchQty" class="form-control" min="1" placeholder="Qty" style="width:68px; padding:4px 6px; font-size:0.76rem; text-align:center;">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="bulkApplyQty()" style="font-size:0.75rem;">Set ke Tampil</button>
+                    </div>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center;">
+                    <span class="text-xs text-muted" id="trfVisibleCount">0 varian tampil</span>
+                    <button type="button" class="btn btn-sm btn-ghost" onclick="clearAllTransferQty()" style="color:var(--danger); font-size:0.75rem;">Reset Qty</button>
+                </div>
+            </div>
+
+            <!-- Tabel Input Transfer Massal -->
+            <div class="wh-trf-scroll">
+                <table class="table wh-trf-table">
+                    <thead>
+                        <tr>
+                            <th style="width:36px; text-align:center;">
+                                <input type="checkbox" id="trfCheckAll" title="Centang semua baris tampil (isi Qty 1 jika masih 0)" onchange="toggleCheckAllVisible(this.checked)">
+                            </th>
+                            <th>Produk / Varian</th>
+                            <th style="text-align:center; width:90px;" id="trfColSrcHead">Gudang</th>
+                            <th style="text-align:center; width:82px;" id="trfColDstHead">Rak Toko</th>
+                            <th style="text-align:center; width:126px;">Qty Transfer</th>
+                            <th style="min-width:165px;">Simulasi Akhir</th>
+                        </tr>
+                    </thead>
+                    <tbody id="trfTableBody"></tbody>
+                </table>
+            </div>
+
+            <!-- Info Referensi & Catatan -->
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
                 <div class="form-group" style="margin:0;">
                     <label class="form-label">Kode Referensi</label>
@@ -849,7 +1021,7 @@ include INCLUDES_PATH . '/header.php';
                 </div>
                 <div class="form-group" style="margin:0;">
                     <label class="form-label">Catatan</label>
-                    <input type="text" name="notes" class="form-control" placeholder="Mis. Restock akhir pekan">
+                    <input type="text" name="notes" class="form-control" placeholder="Mis. Restock massal akhir pekan">
                 </div>
             </div>
         </div>
@@ -865,10 +1037,23 @@ include INCLUDES_PATH . '/header.php';
                 <div class="wh-summary-row"><span>Jumlah Varian</span><strong id="trfSumItems">0 varian</strong></div>
                 <div class="wh-summary-row"><span>Total Unit</span><strong id="trfSumQty" style="color:var(--primary-700);">0 pcs</strong></div>
             </div>
-            <div style="font-size:0.77rem; line-height:1.5; color:var(--gray-500); background:var(--gray-50); border-radius:6px; padding:10px 12px;">
-                Unit yang sedang direservasi pesanan E-Commerce tidak dapat dipindahkan. Mutasi otomatis tercatat di tab <strong>Mutasi</strong>.
+
+            <div id="trfCartWrap" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                    <span class="text-xs" style="font-weight:700; color:var(--gray-600);">Daftar Dipilih</span>
+                    <button type="button" onclick="clearAllTransferQty()" style="border:none; background:none; color:var(--danger); font-size:0.72rem; font-weight:600; cursor:pointer; padding:0;">Kosongkan</button>
+                </div>
+                <div id="trfCartList" class="wh-trf-cart"></div>
             </div>
-            <button type="submit" id="trfSubmitBtn" class="btn btn-primary" style="width:100%; justify-content:center; gap:6px;" onclick="return confirm('Proses transfer stok sekarang?')">
+
+            <div id="trfInvalidAlert" style="display:none; font-size:0.75rem; font-weight:700; color:var(--danger); background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:8px 10px;">
+                Ada item dengan Qty melebihi stok tersedia di lokasi asal.
+            </div>
+
+            <div style="font-size:0.76rem; line-height:1.45; color:var(--gray-500); background:var(--gray-50); border-radius:6px; padding:9px 11px;">
+                Pilihan tetap tersimpan meski Anda mengganti kata kunci pencarian atau filter produk. Mutasi otomatis tercatat di tab <strong>Mutasi</strong>.
+            </div>
+            <button type="submit" id="trfSubmitBtn" class="btn btn-primary" style="width:100%; justify-content:center; gap:6px;" disabled>
                 <i data-lucide="check" style="width:15px;height:15px;"></i> Proses Transfer
             </button>
             <a href="?tab=stocks" class="btn btn-outline btn-sm" style="width:100%; justify-content:center;">Kembali ke Saldo Stok</a>
@@ -1209,98 +1394,369 @@ function buildVarOptions(selectedId = 0) {
     }).join('');
 }
 
-// === DIRECTION TOGGLE ===
+// === BULK TRANSFER STATE & ENGINE ===
+const trfQtyMap = {}; // { variation_id: qty }
+let trfFilterMode = 'has_stock';
+
+function getTrfDirMeta() {
+    const dir = document.getElementById('transferDirection')?.value || 'TO_SHELF';
+    const toShelf = dir === 'TO_SHELF';
+    return { dir, toShelf, srcLabel: toShelf ? 'Gudang' : 'Rak Toko', dstLabel: toShelf ? 'Rak Toko' : 'Gudang' };
+}
+
+function getTrfVarStats(v, toShelf) {
+    const srcBefore = toShelf ? v.warehouse_qty : v.shelf_qty;
+    const srcRes    = toShelf ? v.warehouse_reserved : v.shelf_reserved;
+    const srcAvail  = Math.max(0, srcBefore - srcRes);
+    const dstBefore = toShelf ? v.shelf_qty : v.warehouse_qty;
+    return { srcBefore, srcRes, srcAvail, dstBefore };
+}
+
+function getFilteredTrfVars() {
+    const q = (document.getElementById('trfSearch')?.value || '').trim().toLowerCase();
+    const pid = parseInt(document.getElementById('trfProductFilter')?.value || '0', 10) || 0;
+    const { toShelf } = getTrfDirMeta();
+
+    return whVariants.filter(v => {
+        if (pid > 0 && Number(v.product_id) !== pid) return false;
+        if (q !== '') {
+            const hay = `${v.product_name} ${v.variation_name || ''} ${v.variation_sku || ''} ${v.product_sku || ''} ${v.category_name || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        const st = getTrfVarStats(v, toShelf);
+        const pickedQty = trfQtyMap[v.variation_id] || 0;
+        if (trfFilterMode === 'has_stock') return st.srcAvail > 0 || pickedQty > 0;
+        if (trfFilterMode === 'critical')  return (v.shelf_qty <= v.min_stock && st.srcAvail > 0) || pickedQty > 0;
+        if (trfFilterMode === 'picked')    return pickedQty > 0;
+        return true;
+    });
+}
+
 function setTransferDirection(dir) {
     const inp = document.getElementById('transferDirection');
     if (inp) inp.value = dir;
     document.querySelectorAll('.wh-dir-btn').forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-dir') === dir);
     });
-    updateTransferPreviews();
+    const meta = getTrfDirMeta();
+    const srcHead = document.getElementById('trfColSrcHead');
+    const dstHead = document.getElementById('trfColDstHead');
+    const shortBtn = document.getElementById('btnFillShortage');
+    if (srcHead) srcHead.textContent = meta.srcLabel;
+    if (dstHead) dstHead.textContent = meta.dstLabel;
+    if (shortBtn) shortBtn.style.display = meta.toShelf ? '' : 'none';
+    renderBulkTransferTable();
 }
 
-// === TRANSFER ROWS ===
-function addTransferRow(selectedId = 0) {
-    const container = document.getElementById('transferRows');
-    if (!container) return;
-    const row = document.createElement('div');
-    row.className = 'wh-row-item wh-transfer-row';
-    row.innerHTML = `
-        <div class="wh-row-main">
-            <select name="variation_id[]" class="form-control trf-var" style="flex:1; min-width:210px; border-radius:9px; font-size:0.84rem;" required onchange="updateTransferPreviews()">
-                ${buildVarOptions(selectedId)}
-            </select>
-            <input type="number" name="qty[]" class="form-control trf-qty" style="width:92px; font-weight:700; text-align:center; border-radius:9px;" min="1" value="1" required oninput="updateTransferPreviews()" placeholder="Qty">
-            <button type="button" class="wh-icon-del" onclick="removeTransferRow(this)" title="Hapus baris">&times;</button>
-        </div>
-        <div class="trf-preview" style="display:none;"></div>
-    `;
-    container.appendChild(row);
-    updateTransferPreviews();
+function setTrfFilterMode(mode) {
+    trfFilterMode = mode;
+    document.querySelectorAll('#trfModeSeg a').forEach(a => {
+        a.classList.toggle('active', a.getAttribute('data-mode') === mode);
+    });
+    renderBulkTransferTable();
 }
 
-function removeTransferRow(btn) {
-    const rows = document.querySelectorAll('.wh-transfer-row');
-    if (rows.length <= 1) return;
-    btn.closest('.wh-transfer-row').remove();
-    updateTransferPreviews();
+function renderBulkTransferTable() {
+    const tbody = document.getElementById('trfTableBody');
+    if (!tbody) return;
+    const { toShelf, srcLabel, dstLabel } = getTrfDirMeta();
+    const rows = getFilteredTrfVars();
+    const countEl = document.getElementById('trfVisibleCount');
+    if (countEl) countEl.textContent = rows.length + ' varian tampil';
+
+    if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:32px 16px; color:var(--gray-400);">Tidak ada varian yang cocok dengan filter ini. Coba pilih tab <strong>Semua</strong> atau ubah pencarian.</td></tr>`;
+        updateTrfSummary();
+        return;
+    }
+
+    tbody.innerHTML = rows.map(v => {
+        const st = getTrfVarStats(v, toShelf);
+        const qty = trfQtyMap[v.variation_id] || 0;
+        const invalid = qty > st.srcAvail;
+        const srcAfter = st.srcBefore - qty;
+        const dstAfter = st.dstBefore + qty;
+        const trClass = invalid ? 'is-invalid' : (qty > 0 ? 'is-picked' : '');
+        const simHtml = qty > 0
+            ? `<div style="font-size:0.74rem; line-height:1.35; font-variant-numeric:tabular-nums;">
+                 <span>${srcLabel}: <strong>${st.srcBefore}</strong> → <strong style="color:${invalid ? '#b91c1c' : '#1d4ed8'};">${srcAfter}</strong></span><br>
+                 <span>${dstLabel}: <strong>${st.dstBefore}</strong> → <strong style="color:#15803d;">${dstAfter}</strong></span>
+                 ${invalid ? `<div style="color:#b91c1c; font-weight:700;">Melebihi maks (${st.srcAvail})!</div>` : ''}
+               </div>`
+            : `<span style="font-size:0.74rem; color:var(--gray-400);">Maks: ${st.srcAvail} pcs</span>`;
+
+        return `<tr id="trfRow_${v.variation_id}" class="${trClass}">
+            <td style="text-align:center;">
+                <input type="checkbox" class="trf-chk" data-vid="${v.variation_id}" ${qty > 0 ? 'checked' : ''} ${st.srcAvail <= 0 && qty <= 0 ? 'disabled' : ''} onchange="onTrfRowCheck(${v.variation_id}, this.checked)">
+            </td>
+            <td>
+                <div style="font-weight:700; color:var(--gray-900); line-height:1.25;">${escH(v.product_name)}</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:0.72rem; color:var(--gray-500); margin-top:2px;">
+                    <span>${escH(v.variation_name || 'Default')}</span>
+                    <span class="wh-sku-code">${escH(v.variation_sku)}</span>
+                    ${v.shelf_qty <= v.min_stock ? `<span style="color:#b45309; font-weight:700;">Min: ${v.min_stock}</span>` : ''}
+                </div>
+            </td>
+            <td style="text-align:center; white-space:nowrap;">
+                <span class="${st.srcAvail > 0 ? (toShelf ? 'wh-qty-wh' : 'wh-qty-shelf') : 'wh-qty-zero'}">${st.srcBefore}</span>
+                ${st.srcRes > 0 ? `<div style="font-size:0.65rem; color:#b45309; font-weight:600; margin-top:2px;">Resv: ${st.srcRes}</div>` : ''}
+            </td>
+            <td style="text-align:center; white-space:nowrap;">
+                <span class="${st.dstBefore > 0 ? (toShelf ? 'wh-qty-shelf' : 'wh-qty-wh') : 'wh-qty-zero'}">${st.dstBefore}</span>
+            </td>
+            <td style="text-align:center; white-space:nowrap;">
+                <div class="wh-trf-qty-wrap">
+                    <input type="number" min="0" max="${st.srcAvail > 0 ? st.srcAvail : 0}" value="${qty > 0 ? qty : ''}" placeholder="0"
+                           class="form-control wh-trf-qty-input"
+                           ${st.srcAvail <= 0 && qty <= 0 ? 'disabled' : ''}
+                           oninput="onTrfQtyInput(${v.variation_id}, this.value)">
+                    <button type="button" class="wh-trf-max-btn" ${st.srcAvail <= 0 ? 'disabled' : ''} onclick="setTrfSingleMax(${v.variation_id})">Max</button>
+                </div>
+            </td>
+            <td class="trf-sim-cell">${simHtml}</td>
+        </tr>`;
+    }).join('');
+
+    updateTrfCheckAllState(rows);
+    updateTrfSummary();
 }
 
-function updateTransferPreviews() {
-    const dirEl = document.getElementById('transferDirection');
-    if (!dirEl) return;
-    const toShelf  = dirEl.value === 'TO_SHELF';
-    const srcName  = toShelf ? 'Gudang' : 'Rak Toko';
-    const dstName  = toShelf ? 'Rak Toko' : 'Gudang';
+function updateTrfRowDom(vid) {
+    const rowEl = document.getElementById('trfRow_' + vid);
+    const v = getVarById(vid);
+    if (!rowEl || !v) return;
+    const { toShelf, srcLabel, dstLabel } = getTrfDirMeta();
+    const st = getTrfVarStats(v, toShelf);
+    const qty = trfQtyMap[vid] || 0;
+    const invalid = qty > st.srcAvail;
+    const srcAfter = st.srcBefore - qty;
+    const dstAfter = st.dstBefore + qty;
 
-    let validItems = 0;
-    let totalQty   = 0;
+    rowEl.className = invalid ? 'is-invalid' : (qty > 0 ? 'is-picked' : '');
+    const chk = rowEl.querySelector('.trf-chk');
+    if (chk) chk.checked = qty > 0;
+    const simCell = rowEl.querySelector('.trf-sim-cell');
+    if (simCell) {
+        simCell.innerHTML = qty > 0
+            ? `<div style="font-size:0.74rem; line-height:1.35; font-variant-numeric:tabular-nums;">
+                 <span>${srcLabel}: <strong>${st.srcBefore}</strong> → <strong style="color:${invalid ? '#b91c1c' : '#1d4ed8'};">${srcAfter}</strong></span><br>
+                 <span>${dstLabel}: <strong>${st.dstBefore}</strong> → <strong style="color:#15803d;">${dstAfter}</strong></span>
+                 ${invalid ? `<div style="color:#b91c1c; font-weight:700;">Melebihi maks (${st.srcAvail})!</div>` : ''}
+               </div>`
+            : `<span style="font-size:0.74rem; color:var(--gray-400);">Maks: ${st.srcAvail} pcs</span>`;
+    }
+}
+
+function onTrfQtyInput(vid, rawVal) {
+    const qty = Math.max(0, parseInt(rawVal || '0', 10) || 0);
+    if (qty > 0) trfQtyMap[vid] = qty;
+    else delete trfQtyMap[vid];
+    updateTrfRowDom(vid);
+    updateTrfCheckAllState(getFilteredTrfVars());
+    updateTrfSummary();
+}
+
+function onTrfRowCheck(vid, checked) {
+    const v = getVarById(vid);
+    if (!v) return;
+    const { toShelf } = getTrfDirMeta();
+    const st = getTrfVarStats(v, toShelf);
+    if (checked) {
+        trfQtyMap[vid] = st.srcAvail > 0 ? 1 : 0;
+        if (trfQtyMap[vid] <= 0) delete trfQtyMap[vid];
+    } else {
+        delete trfQtyMap[vid];
+    }
+    const rowEl = document.getElementById('trfRow_' + vid);
+    const inp = rowEl?.querySelector('.wh-trf-qty-input');
+    if (inp) inp.value = trfQtyMap[vid] || '';
+    updateTrfRowDom(vid);
+    updateTrfCheckAllState(getFilteredTrfVars());
+    updateTrfSummary();
+}
+
+function setTrfSingleMax(vid) {
+    const v = getVarById(vid);
+    if (!v) return;
+    const { toShelf } = getTrfDirMeta();
+    const st = getTrfVarStats(v, toShelf);
+    if (st.srcAvail > 0) trfQtyMap[vid] = st.srcAvail;
+    else delete trfQtyMap[vid];
+    const rowEl = document.getElementById('trfRow_' + vid);
+    const inp = rowEl?.querySelector('.wh-trf-qty-input');
+    if (inp) inp.value = trfQtyMap[vid] || '';
+    updateTrfRowDom(vid);
+    updateTrfCheckAllState(getFilteredTrfVars());
+    updateTrfSummary();
+}
+
+function toggleCheckAllVisible(checked) {
+    const { toShelf } = getTrfDirMeta();
+    getFilteredTrfVars().forEach(v => {
+        const st = getTrfVarStats(v, toShelf);
+        if (checked) {
+            if (st.srcAvail > 0 && !(trfQtyMap[v.variation_id] > 0)) {
+                trfQtyMap[v.variation_id] = 1;
+            }
+        } else {
+            delete trfQtyMap[v.variation_id];
+        }
+    });
+    renderBulkTransferTable();
+}
+
+function updateTrfCheckAllState(visibleRows) {
+    const allEl = document.getElementById('trfCheckAll');
+    if (!allEl) return;
+    const { toShelf } = getTrfDirMeta();
+    const eligible = visibleRows.filter(v => getTrfVarStats(v, toShelf).srcAvail > 0);
+    if (eligible.length === 0) {
+        allEl.checked = false;
+        allEl.indeterminate = false;
+        return;
+    }
+    const picked = eligible.filter(v => (trfQtyMap[v.variation_id] || 0) > 0).length;
+    allEl.checked = picked === eligible.length;
+    allEl.indeterminate = picked > 0 && picked < eligible.length;
+}
+
+function bulkFillVisibleMax() {
+    const { toShelf } = getTrfDirMeta();
+    getFilteredTrfVars().forEach(v => {
+        const st = getTrfVarStats(v, toShelf);
+        if (st.srcAvail > 0) trfQtyMap[v.variation_id] = st.srcAvail;
+    });
+    renderBulkTransferTable();
+}
+
+function bulkFillShortage() {
+    const { toShelf } = getTrfDirMeta();
+    if (!toShelf) return;
+    let filled = 0;
+    getFilteredTrfVars().forEach(v => {
+        const st = getTrfVarStats(v, true);
+        const need = Math.max(0, (v.min_stock || 0) - v.shelf_qty);
+        const take = Math.min(need, st.srcAvail);
+        if (take > 0) {
+            trfQtyMap[v.variation_id] = take;
+            filled++;
+        }
+    });
+    if (filled === 0 && typeof showToast === 'function') {
+        showToast('Tidak ada varian tampil yang kekurangan stok Rak dari batas Min. Stok.', 'info');
+    }
+    renderBulkTransferTable();
+}
+
+function bulkApplyQty() {
+    const q = Math.max(0, parseInt(document.getElementById('trfBatchQty')?.value || '0', 10) || 0);
+    if (q <= 0) {
+        if (typeof showToast === 'function') showToast('Masukkan jumlah Qty terlebih dahulu.', 'warning');
+        return;
+    }
+    const { toShelf } = getTrfDirMeta();
+    getFilteredTrfVars().forEach(v => {
+        const st = getTrfVarStats(v, toShelf);
+        if (st.srcAvail > 0) {
+            trfQtyMap[v.variation_id] = Math.min(q, st.srcAvail);
+        }
+    });
+    renderBulkTransferTable();
+}
+
+function removeTrfPicked(vid) {
+    delete trfQtyMap[vid];
+    renderBulkTransferTable();
+}
+
+function clearAllTransferQty() {
+    Object.keys(trfQtyMap).forEach(k => delete trfQtyMap[k]);
+    renderBulkTransferTable();
+}
+
+function updateTrfSummary() {
+    const { toShelf } = getTrfDirMeta();
+    const keys = Object.keys(trfQtyMap).filter(k => trfQtyMap[k] > 0);
+    let totalQty = 0;
     let hasInvalid = false;
 
-    document.querySelectorAll('.wh-transfer-row').forEach(row => {
-        const vid = row.querySelector('.trf-var').value;
-        const qty = Math.max(0, parseInt(row.querySelector('.trf-qty').value || '0', 10));
-        const box = row.querySelector('.trf-preview');
+    const cartItemsHtml = keys.map(k => {
+        const vid = Number(k);
+        const qty = trfQtyMap[k];
         const v = getVarById(vid);
-        if (!v) {
-            box.style.display = 'none';
-            box.innerHTML = '';
-            return;
-        }
-        const srcBefore = toShelf ? v.warehouse_qty : v.shelf_qty;
-        const srcRes    = toShelf ? v.warehouse_reserved : v.shelf_reserved;
-        const srcAvail  = Math.max(0, srcBefore - srcRes);
-        const dstBefore = toShelf ? v.shelf_qty : v.warehouse_qty;
-        const srcAfter  = srcBefore - qty;
-        const dstAfter  = dstBefore + qty;
-        const invalid   = qty > srcAvail;
-
-        if (qty > 0) {
-            validItems++;
-            totalQty += qty;
-        }
+        if (!v) return '';
+        const st = getTrfVarStats(v, toShelf);
+        const invalid = qty > st.srcAvail;
         if (invalid) hasInvalid = true;
-
-        box.style.display = 'block';
-        box.innerHTML = `
-            <div class="wh-row-preview">
-                <span>${srcName}: <strong>${srcBefore}</strong> → <strong style="color:${invalid ? '#b91c1c' : '#1d4ed8'};">${srcAfter}</strong></span>
-                <span class="sep">|</span>
-                <span>${dstName}: <strong>${dstBefore}</strong> → <strong style="color:#15803d;">${dstAfter}</strong></span>
-                ${srcRes > 0 ? `<span class="sep">|</span><span style="color:#b45309;">Reservasi: ${srcRes}</span>` : ''}
+        totalQty += qty;
+        return `<div class="wh-trf-cart-item">
+            <div style="min-width:0; flex:1;">
+                <div style="font-weight:700; color:var(--gray-900); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escH(v.display_name)}">${escH(v.display_name)}</div>
+                <div style="font-size:0.68rem; color:${invalid ? '#b91c1c' : 'var(--gray-500)'};">${escH(v.variation_sku)}${invalid ? ` · maks ${st.srcAvail}` : ''}</div>
             </div>
-            ${invalid ? `<div class="wh-row-err" style="margin-top:5px;">Melebihi stok tersedia (${srcAvail} pcs) di ${srcName}.</div>` : ''}
-        `;
-    });
+            <strong style="color:${invalid ? '#b91c1c' : 'var(--primary-700)'}; white-space:nowrap;">${qty} pcs</strong>
+            <button type="button" class="wh-trf-cart-del" onclick="removeTrfPicked(${vid})" title="Hapus">&times;</button>
+        </div>`;
+    }).join('');
 
-    const sumDir   = document.getElementById('trfSumDir');
-    const sumItems = document.getElementById('trfSumItems');
-    const sumQty   = document.getElementById('trfSumQty');
-    const subBtn   = document.getElementById('trfSubmitBtn');
-    if (sumDir)   sumDir.textContent   = toShelf ? 'Gudang → Rak' : 'Rak → Gudang';
-    if (sumItems) sumItems.textContent = validItems + ' varian';
-    if (sumQty)   sumQty.textContent   = totalQty.toLocaleString('id-ID') + ' pcs';
-    if (subBtn)   subBtn.disabled      = hasInvalid;
+    const sumDir     = document.getElementById('trfSumDir');
+    const sumItems   = document.getElementById('trfSumItems');
+    const sumQty     = document.getElementById('trfSumQty');
+    const pickedChip = document.getElementById('trfPickedChip');
+    const cartWrap   = document.getElementById('trfCartWrap');
+    const cartList   = document.getElementById('trfCartList');
+    const invAlert   = document.getElementById('trfInvalidAlert');
+    const subBtn     = document.getElementById('trfSubmitBtn');
+
+    if (sumDir)     sumDir.textContent     = toShelf ? 'Gudang → Rak' : 'Rak → Gudang';
+    if (sumItems)   sumItems.textContent   = keys.length + ' varian';
+    if (sumQty)     sumQty.textContent     = totalQty.toLocaleString('id-ID') + ' pcs';
+    if (pickedChip) pickedChip.textContent = keys.length;
+    if (cartWrap)   cartWrap.style.display = keys.length > 0 ? 'block' : 'none';
+    if (cartList)   cartList.innerHTML     = cartItemsHtml;
+    if (invAlert)   invAlert.style.display = hasInvalid ? 'block' : 'none';
+    if (subBtn)     subBtn.disabled        = (keys.length === 0 || hasInvalid);
+}
+
+function submitBulkTransfer(form) {
+    const { toShelf } = getTrfDirMeta();
+    const keys = Object.keys(trfQtyMap).filter(k => trfQtyMap[k] > 0);
+    if (keys.length === 0) {
+        if (typeof showToast === 'function') showToast('Pilih minimal 1 varian dengan Qty lebih dari 0.', 'warning');
+        return false;
+    }
+    let totalQty = 0;
+    for (const k of keys) {
+        const v = getVarById(Number(k));
+        if (!v) continue;
+        const st = getTrfVarStats(v, toShelf);
+        if (trfQtyMap[k] > st.srcAvail) {
+            if (typeof showToast === 'function') showToast(`Qty untuk ${v.display_name} melebihi stok tersedia (${st.srcAvail}).`, 'error');
+            return false;
+        }
+        totalQty += trfQtyMap[k];
+    }
+
+    const dirTxt = toShelf ? 'Gudang → Rak Toko' : 'Rak Toko → Gudang';
+    if (!confirm(`Proses transfer massal ${keys.length} varian (${totalQty.toLocaleString('id-ID')} pcs) arah ${dirTxt}?`)) {
+        return false;
+    }
+
+    const holder = document.getElementById('trfHiddenInputs');
+    holder.innerHTML = '';
+    keys.forEach(k => {
+        const i1 = document.createElement('input');
+        i1.type = 'hidden';
+        i1.name = 'variation_id[]';
+        i1.value = k;
+        const i2 = document.createElement('input');
+        i2.type = 'hidden';
+        i2.name = 'qty[]';
+        i2.value = String(trfQtyMap[k]);
+        holder.appendChild(i1);
+        holder.appendChild(i2);
+    });
+    return true;
 }
 
 // === RECEIPT ROWS ===
@@ -1378,7 +1834,24 @@ function updateAdjustPreview() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    if (document.getElementById('transferRows')) addTransferRow(preselectVarId);
+    if (document.getElementById('trfTableBody')) {
+        if (preselectVarId > 0) {
+            const pv = getVarById(preselectVarId);
+            if (pv) {
+                // Jika stok gudang 0 tapi rak > 0, otomatis arahkan ke Rak -> Gudang
+                if (pv.warehouse_qty <= 0 && pv.shelf_qty > 0) {
+                    setTransferDirection('TO_WAREHOUSE');
+                    trfQtyMap[preselectVarId] = 1;
+                } else if (pv.warehouse_qty > 0) {
+                    trfQtyMap[preselectVarId] = 1;
+                }
+                const pf = document.getElementById('trfProductFilter');
+                if (pf) pf.value = String(pv.product_id);
+                setTrfFilterMode('all');
+            }
+        }
+        renderBulkTransferTable();
+    }
     if (document.getElementById('receiptRows'))  addReceiptRow();
     if (window.lucide) lucide.createIcons();
 });

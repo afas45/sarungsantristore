@@ -636,13 +636,20 @@ function getActiveFlashSaleProducts(PDO $db, $priceType = 'Umum', $isMember = fa
     $memberCond = $isMember ? '' : 'AND pd.member_only = 0';
     $soldVarSql = shopSoldQtySubquery('variation');
     $ptQuoted   = $db->quote($priceType);
+    ensureWarehouseSchema($db);
+    $fsLocMap = getLocationMap($db);
+    $fsWhId   = (int)($fsLocMap['WAREHOUSE'] ?? 0);
+    $fsShId   = (int)($fsLocMap['STORE_SHELF'] ?? 0);
+    $fsStockExpr = "GREATEST(0, COALESCE((SELECT SUM(ib.quantity - ib.reserved_ecommerce_qty) FROM inventory_balances ib WHERE ib.product_variation_id = pv.id AND ib.location_id IN ($fsWhId, $fsShId)), pv.stock_qty, 0))";
 
     try {
         $sql = "
             SELECT
                 p.id, p.name, p.category_id, p.image AS prod_image, p.image2 AS prod_image2, p.discount_percent,
                 c.name AS category_name,
-                pv.id AS var_id, pv.variation_name, pv.stock_qty, pv.image AS var_image, pv.image2 AS var_image2,
+                pv.id AS var_id, pv.variation_name,
+                {$fsStockExpr} AS stock_qty,
+                pv.image AS var_image, pv.image2 AS var_image2,
                 {$soldVarSql} AS sold_qty,
                 COALESCE(
                     (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = {$ptQuoted} LIMIT 1),
@@ -666,9 +673,9 @@ function getActiveFlashSaleProducts(PDO $db, $priceType = 'Umum', $isMember = fa
                 OR (pd.product_id = p.id AND (pd.product_variation_id IS NULL OR pd.product_variation_id = 0))
                 OR ((pd.product_id IS NULL OR pd.product_id = 0) AND (pd.product_variation_id IS NULL OR pd.product_variation_id = 0))
             )
-            WHERE p.is_active = 1 AND pv.is_active = 1 AND p.online_visibility = 'show'
+            WHERE p.is_active = 1 AND (pv.is_active = 1 OR pv.is_active IS NULL) AND p.online_visibility = 'show'
               AND (p.category_id IS NULL OR c.online_visibility = 1)
-              AND pv.stock_qty > 0
+              AND {$fsStockExpr} > 0
               AND pd.is_active = 1
               AND pd.is_flash_sale = 1
               AND (pd.start_date IS NULL OR pd.start_date <= ?)
