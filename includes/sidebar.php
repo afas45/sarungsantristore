@@ -120,6 +120,23 @@ if (!empty($kelolaItems)) {
 
 // 3. Inventaris Section
 $inventarisItems = [];
+if (hasPermission('menu_gudang')) {
+    $whLowCount = 0;
+    try {
+        $whLowCount = getWarehouseLowStockCount(Database::conn());
+    } catch (Exception $e) {
+        $whLowCount = 0;
+    }
+    $whBadge = $whLowCount > 0
+        ? " <span style=\"margin-left:auto; font-size:0.68rem; font-weight:700; padding:1px 6px; min-width:20px; height:20px; display:inline-flex; align-items:center; justify-content:center; border-radius:999px; background:#ef4444; color:#fff;\">{$whLowCount}</span>"
+        : '';
+    $inventarisItems[] = [
+        'label' => 'Gudang' . $whBadge,
+        'url' => BASE_URL . '/admin/warehouse.php',
+        'icon' => '<i data-lucide="warehouse" style="width:20px;height:20px;"></i>',
+        'active' => ($currentPage === 'warehouse.php'),
+    ];
+}
 if (hasPermission('menu_pembelian')) {
     $inventarisItems[] = [
         'label' => 'Pembelian (PO)',

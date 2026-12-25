@@ -69,15 +69,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isAjax()) {
                     }
                 }
                 
-                // If cancelling confirmed: restore stock
-                if ($newStatus === 'Cancelled' && in_array($sale['status'], ['Pending', 'Confirmed', 'Processing', 'Ready', 'Shipped'])) {
-                    $stmt = $db->prepare("SELECT product_variation_id, qty FROM sale_details WHERE sale_id = ?");
-                    $stmt->execute([$saleId]);
-                    $items = $stmt->fetchAll();
-                    foreach ($items as $item) {
-                        $db->prepare("UPDATE product_variations SET stock_qty = stock_qty + ? WHERE id = ?")
-                           ->execute([$item['qty'], $item['product_variation_id']]);
-                    }
+                // When status transitions to Shipped or Completed: fulfill reserved E-Commerce stock
+                if (in_array($newStatus, ['Shipped', 'Completed'], true) && in_array($sale['status'], ['Pending', 'Confirmed', 'Processing', 'Ready'], true)) {
+                    ecommerceFulfillOrder($db, $saleId, $sale['invoice_number'], $_SESSION['user_id'] ?? null, "Fulfillment E-Commerce #$saleId ($newStatus)");
+                }
+                
+                // If cancelling: release reservation or restore fulfilled stock to original location
+                if ($newStatus === 'Cancelled' && in_array($sale['status'], ['Pending', 'Confirmed', 'Processing', 'Ready', 'Shipped'], true)) {
+                    ecommerceReleaseOrRestoreOrder($db, $saleId, $sale['invoice_number'], $_SESSION['user_id'] ?? null, "Pembatalan pesanan #$saleId" . ($rejectReason ? ": $rejectReason" : ''));
                 }
                 
                 $notes = $sale['notes'];
@@ -103,15 +102,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isAjax()) {
             $sale = $stmt->fetch();
             
             if ($sale) {
-                // If stock was reduced (Confirmed, Processing, Ready, Shipped, Completed), restore it
-                if (in_array($sale['status'], ['Confirmed', 'Processing', 'Ready', 'Shipped', 'Completed'])) {
-                    $stmt = $db->prepare("SELECT product_variation_id, qty FROM sale_details WHERE sale_id = ?");
-                    $stmt->execute([$saleId]);
-                    $items = $stmt->fetchAll();
-                    foreach ($items as $item) {
-                        $db->prepare("UPDATE product_variations SET stock_qty = stock_qty + ? WHERE id = ?")
-                           ->execute([$item['qty'], $item['product_variation_id']]);
-                    }
+                // Release reservation or restore fulfilled stock before deleting order
+                if (in_array($sale['status'], ['Pending', 'Confirmed', 'Processing', 'Ready', 'Shipped', 'Completed'], true)) {
+                    ecommerceReleaseOrRestoreOrder($db, $saleId, $sale['invoice_number'], $_SESSION['user_id'] ?? null, "Hapus pesanan online #$saleId");
                 }
                 
                 // Delete related records

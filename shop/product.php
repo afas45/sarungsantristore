@@ -36,11 +36,20 @@ if (!$product || ($product['online_visibility'] ?? 'show') === 'hide') {
     redirect(BASE_URL . '/shop/index.php');
 }
 
-// Fetch variations with sold qty
+// Fetch variations with sold qty and E-Commerce available stock (Rak Toko + Gudang - Reservasi)
+ensureWarehouseSchema($db);
 $soldVarSql = shopSoldQtySubquery('variation');
 $stmt = $db->prepare("SELECT pv.*, {$soldVarSql} AS sold_qty FROM product_variations pv WHERE pv.product_id = ? AND pv.is_active = 1 ORDER BY pv.id");
 $stmt->execute([$productId]);
 $variations = $stmt->fetchAll();
+foreach ($variations as &$vItem) {
+    $bd = getVariationStockBreakdown($db, (int)$vItem['id']);
+    $vItem['stock_qty'] = $bd['ecommerce_available_qty'];
+    $vItem['shelf_qty'] = $bd['shelf_qty'];
+    $vItem['warehouse_qty'] = $bd['warehouse_qty'];
+    $vItem['reserved_qty'] = $bd['reserved_qty'];
+}
+unset($vItem);
 
 // Fetch price from product_prices table
 $stmtPrice = $db->prepare("
@@ -100,19 +109,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($postAction, ['add_to_cart
         }
     }
     
-    // Check stock availability
-    $stmt = $db->prepare("SELECT stock_qty FROM product_variations WHERE id = ?");
-    $stmt->execute([$varId]);
-    $stockQty = $stmt->fetchColumn();
+    // Check E-Commerce available stock (Rak Toko + Gudang - Reservasi)
+    $bd = getVariationStockBreakdown($db, $varId);
+    $stockQty = $bd['ecommerce_available_qty'];
 
-    if ($stockQty === false || $stockQty <= 0) {
+    if ($stockQty <= 0) {
         flashMessage('error', 'Stok produk sedang habis.');
         redirect(BASE_URL . '/shop/product.php?id=' . $productId . '&var_id=' . $varId);
         exit;
     }
     
     if (($existingQty + $qty) > $stockQty) {
-        flashMessage('error', 'Stok tidak mencukupi! Sisa stok: ' . $stockQty);
+        flashMessage('error', 'Stok tidak mencukupi! Sisa stok tersedia: ' . $stockQty);
         redirect(BASE_URL . '/shop/product.php?id=' . $productId . '&var_id=' . $varId);
         exit;
     }

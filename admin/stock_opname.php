@@ -17,6 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     
     if ($action === 'create_opname') {
+        ensureWarehouseSchema($db);
         try {
             $db->beginTransaction();
             
@@ -39,23 +40,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             $adjustmentCount = 0;
             
+            $opnameLocation = strtoupper(sanitize($_POST['location_code'] ?? 'STORE_SHELF'));
+            if (!in_array($opnameLocation, ['WAREHOUSE', 'STORE_SHELF', 'DAMAGED'], true)) {
+                $opnameLocation = 'STORE_SHELF';
+            }
             foreach ($variationIds as $idx => $varId) {
                 $varId = (int)$varId;
                 $physicalStock = (int)($physicalStocks[$idx] ?? 0);
                 
-                // Get current system stock
-                $stmt = $db->prepare("SELECT stock_qty FROM product_variations WHERE id = ? FOR UPDATE");
-                $stmt->execute([$varId]);
-                $systemStock = (int)$stmt->fetchColumn();
+                $bd = getVariationStockBreakdown($db, $varId);
+                $systemStock = ($opnameLocation === 'WAREHOUSE')
+                    ? $bd['warehouse_qty']
+                    : (($opnameLocation === 'DAMAGED') ? $bd['damaged_qty'] : $bd['shelf_qty']);
                 
                 // Insert detail
                 $stmt = $db->prepare("INSERT INTO stock_opname_details (opname_id, product_variation_id, system_stock, physical_stock) VALUES (?, ?, ?, ?)");
                 $stmt->execute([$opnameId, $varId, $systemStock, $physicalStock]);
                 
-                // Adjust stock if different
+                // Adjust stock in selected location via warehouseAdjust
                 if ($physicalStock !== $systemStock) {
-                    $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")
-                       ->execute([$physicalStock, $varId]);
+                    warehouseAdjust($db, $varId, $opnameLocation, $physicalStock, $opnameNumber, $userId, $notes ?: "Opname {$opnameNumber} (" . getLocationLabel($opnameLocation) . ")", null, 'ADJUSTMENT');
                     $adjustmentCount++;
                 }
             }
@@ -65,7 +69,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             logActivity('Opname', 'Stock', "Opname: $opnameNumber, Adjusted: $adjustmentCount items");
             
         } catch (Exception $e) {
-            $db->rollBack();
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
             flashMessage('error', $e->getMessage());
         }
         
@@ -94,21 +100,29 @@ $opnameHistory = $db->query("
 ")->fetchAll();
 
 // Get products for opname form
+$selectedLocation = strtoupper(sanitize($_GET['location'] ?? 'STORE_SHELF'));
+if (!in_array($selectedLocation, ['STORE_SHELF', 'WAREHOUSE', 'DAMAGED'], true)) {
+    $selectedLocation = 'STORE_SHELF';
+}
 $products = [];
 if ($mode === 'new') {
+    ensureWarehouseSchema($db);
+    $opLocId = getLocationIdByCode($db, $selectedLocation);
     $where = "WHERE p.is_active = 1 AND pv.is_active = 1";
-    $params = [];
+    $params = [$opLocId];
     if ($selectedCategory > 0) {
         $where .= " AND p.category_id = ?";
         $params[] = $selectedCategory;
     }
     
     $stmt = $db->prepare("
-        SELECT pv.id as variation_id, p.name as product_name, pv.variation_name, pv.sku, pv.stock_qty, 
+        SELECT pv.id as variation_id, p.name as product_name, pv.variation_name, pv.sku,
+               COALESCE(ib.quantity, 0) as stock_qty,
                c.name as category_name
         FROM product_variations pv
         JOIN products p ON pv.product_id = p.id
         LEFT JOIN categories c ON p.category_id = c.id
+        LEFT JOIN inventory_balances ib ON ib.product_variation_id = pv.id AND ib.location_id = ?
         $where
         ORDER BY c.name, p.name, pv.variation_name
     ");
@@ -146,22 +160,31 @@ include INCLUDES_PATH . '/header.php';
 <!-- ========================= -->
 <div class="card" style="margin-bottom:16px;">
     <div class="card-header">
-        <h3 class="card-title">Filter Kategori</h3>
+        <h3 class="card-title">Pilih Lokasi &amp; Filter Kategori</h3>
     </div>
-    <div class="card-body" style="display:flex; gap:8px; flex-wrap:wrap;">
-        <a href="?mode=new&category=0" class="btn btn-sm <?= $selectedCategory === 0 ? 'btn-primary' : 'btn-outline' ?>">Semua</a>
-        <?php foreach ($categories as $cat): ?>
-            <a href="?mode=new&category=<?= $cat['id'] ?>" class="btn btn-sm <?= $selectedCategory === $cat['id'] ? 'btn-primary' : 'btn-outline' ?>">
-                <?= htmlspecialchars($cat['name']) ?>
-            </a>
-        <?php endforeach; ?>
+    <div class="card-body" style="display:flex; flex-direction:column; gap:12px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="text-sm text-bold" style="margin-right:4px;">Lokasi Opname:</span>
+            <a href="?mode=new&location=STORE_SHELF&category=<?= $selectedCategory ?>" class="btn btn-sm <?= $selectedLocation === 'STORE_SHELF' ? 'btn-primary' : 'btn-outline' ?>">Rak Toko</a>
+            <a href="?mode=new&location=WAREHOUSE&category=<?= $selectedCategory ?>" class="btn btn-sm <?= $selectedLocation === 'WAREHOUSE' ? 'btn-primary' : 'btn-outline' ?>">Gudang</a>
+            <a href="?mode=new&location=DAMAGED&category=<?= $selectedCategory ?>" class="btn btn-sm <?= $selectedLocation === 'DAMAGED' ? 'btn-primary' : 'btn-outline' ?>">Rusak / Retur</a>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a href="?mode=new&location=<?= $selectedLocation ?>&category=0" class="btn btn-sm <?= $selectedCategory === 0 ? 'btn-primary' : 'btn-outline' ?>">Semua</a>
+            <?php foreach ($categories as $cat): ?>
+                <a href="?mode=new&location=<?= $selectedLocation ?>&category=<?= $cat['id'] ?>" class="btn btn-sm <?= $selectedCategory === $cat['id'] ? 'btn-primary' : 'btn-outline' ?>">
+                    <?= htmlspecialchars($cat['name']) ?>
+                </a>
+            <?php endforeach; ?>
+        </div>
     </div>
 </div>
 
 <?php if (!empty($products)): ?>
-<form method="POST" onsubmit="return confirm('Simpan dan sesuaikan stok? Aksi ini tidak bisa dibatalkan.')">
+<form method="POST" onsubmit="return confirm('Simpan dan sesuaikan stok di <?= getLocationLabel($selectedLocation) ?>? Aksi ini tidak bisa dibatalkan.')">
     <input type="hidden" name="action" value="create_opname">
     <input type="hidden" name="category_id" value="<?= $selectedCategory ?>">
+    <input type="hidden" name="location_code" value="<?= $selectedLocation ?>">
     
     <div class="card">
         <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">

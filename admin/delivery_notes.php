@@ -22,6 +22,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (empty($sj_number) || empty($items)) {
             flashMessage('error', 'Nomor surat jalan dan item harus diisi.');
         } else {
+            ensureWarehouseSchema($db);
             try {
                 $db->beginTransaction();
                 
@@ -38,34 +39,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $stmt = $db->prepare("INSERT INTO delivery_note_items (delivery_note_id, product_id, qty_received) VALUES (?,?,?)");
                     $stmt->execute([$dnId, $prodId, $qtyReceived]);
                     
-                    // --- UPDATE STOCK (Variation Random/Default) ---
+                    // --- UPDATE STOCK (Masuk ke WAREHOUSE / Gudang) ---
                     $varStmt = $db->prepare("SELECT id, stock_qty FROM product_variations WHERE product_id = ? ORDER BY id ASC LIMIT 1");
                     $varStmt->execute([$prodId]);
                     $variation = $varStmt->fetch();
                     
                     if ($variation) {
+                        $targetVarId = (int)$variation['id'];
                         $oldStock = (int)$variation['stock_qty'];
-                        $newStock = $oldStock + $qtyReceived;
-                        $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")
-                           ->execute([$newStock, $variation['id']]);
-                        
-                        // Insert to stock_logs
-                        $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, 'restok', ?, ?)")
-                           ->execute([$variation['id'], $qtyReceived, $oldStock, $newStock, "Penerimaan Surat Jalan: $sj_number", $_SESSION['user_id']]);
                     } else {
                         $prodStmt = $db->prepare("SELECT sku FROM products WHERE id = ?");
                         $prodStmt->execute([$prodId]);
                         $prod = $prodStmt->fetch();
                         $defSku = ($prod['sku'] ? $prod['sku'] : 'PRD-' . $prodId) . '-DEF';
                         
-                        $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, stock_qty, base_price) VALUES (?, ?, 'Default', ?, 0)")
-                           ->execute([$prodId, $defSku, $qtyReceived]);
-                        $newVarId = $db->lastInsertId();
-                        
-                        // Insert to stock_logs
-                        $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, 'restok', ?, ?)")
-                           ->execute([$newVarId, $qtyReceived, 0, $qtyReceived, "Penerimaan Surat Jalan: $sj_number", $_SESSION['user_id']]);
+                        $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, stock_qty, base_price) VALUES (?, ?, 'Default', 0, 0)")
+                           ->execute([$prodId, $defSku]);
+                        $targetVarId = (int)$db->lastInsertId();
+                        $oldStock = 0;
                     }
+
+                    warehouseReceipt(
+                        $db,
+                        [['variation_id' => $targetVarId, 'qty' => $qtyReceived]],
+                        $sj_number,
+                        (int)($_SESSION['user_id'] ?? 0),
+                        "Penerimaan Surat Jalan: $sj_number",
+                        null,
+                        'WAREHOUSE'
+                    );
+                    $newStock = $oldStock + $qtyReceived;
+                    $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, 'restok', ?, ?)")
+                       ->execute([$targetVarId, $qtyReceived, $oldStock, $newStock, "Penerimaan Gudang (SJ: $sj_number)", $_SESSION['user_id']]);
                     
                     // --- UPDATE HPP (Modal) ---
                     $stmtCost = $db->prepare("SELECT unit_cost FROM purchase_details WHERE purchase_id = ? AND product_id = ? LIMIT 1");
@@ -126,7 +131,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flashMessage('success', 'Surat Jalan berhasil dicatat. Stok telah diperbarui.');
                 logActivity('Tambah', 'Surat Jalan', "SJ: $sj_number, PO ID: $purchase_id");
             } catch (Exception $e) {
-                $db->rollBack();
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
                 flashMessage('error', 'Gagal: ' . $e->getMessage());
             }
         }

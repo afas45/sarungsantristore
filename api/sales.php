@@ -85,8 +85,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new Exception("Produk tidak ditemukan (ID: $varId).");
                 }
                 
-                if ($variation['stock_qty'] < $qty) {
-                    throw new Exception("Stok {$variation['product_name']} tidak cukup. Tersisa: {$variation['stock_qty']}");
+                // Validasi stok Rak Toko (POS tidak boleh memotong stok Gudang)
+                $breakdown = getVariationStockBreakdown($db, $varId);
+                if ($breakdown['pos_available_qty'] < $qty) {
+                    $whNote = $breakdown['warehouse_qty'] > 0
+                        ? " | Stok Gudang: {$breakdown['warehouse_qty']} (perlu transfer ke Rak Toko)"
+                        : '';
+                    throw new Exception("Stok Rak Toko {$variation['product_name']} tidak cukup. Tersedia di Rak: {$breakdown['pos_available_qty']}{$whNote}");
                 }
                 
                 // Gunakan unit_price dari frontend (kasir sudah pilih tipe harga berdasarkan pelanggan)
@@ -197,9 +202,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $db->prepare("INSERT INTO sale_details (sale_id, product_variation_id, product_name, variation_name, qty, unit_price, item_discount) VALUES (?,?,?,?,?,?,?)");
                 $stmt->execute([$saleId, $item['variation_id'], $item['product_name'], $item['variation_name'], $item['qty'], $item['unit_price'], $item['item_discount']]);
                 
-                // Reduce stock
-                $stmt = $db->prepare("UPDATE product_variations SET stock_qty = stock_qty - ? WHERE id = ?");
-                $stmt->execute([$item['qty'], $item['variation_id']]);
+                // Kurangi stok HANYA dari STORE_SHELF (Rak Toko) & catat ke stock_movements
+                posDeductShelfStock($db, $varId, $item['qty'], $invoiceNumber, $cashierId, "Penjualan POS #$invoiceNumber");
                 
                 // Sinkronisasi stok SKU induk
                 $pidStmt = $db->prepare("SELECT product_id FROM product_variations WHERE id = ?");
@@ -613,10 +617,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $db->prepare("INSERT INTO return_details (return_id, sale_detail_id, qty_returned, item_condition) VALUES (?,?,?,?)");
                 $stmt->execute([$returnId, $vi['sale_detail_id'], $vi['qty'], $vi['condition']]);
                 
-                // If item condition is "Bagus", add back to stock
+                // If item condition is "Bagus", add back to Rak Toko (STORE_SHELF)
                 if ($vi['condition'] === 'Bagus') {
-                    $stmt = $db->prepare("UPDATE product_variations SET stock_qty = stock_qty + ? WHERE id = ?");
-                    $stmt->execute([$vi['qty'], $vi['variation_id']]);
+                    posRestoreShelfStock($db, (int)$vi['variation_id'], (int)$vi['qty'], $returnNumber, $cashierId, "Retur kondisi bagus #$returnNumber", 'RETURN');
+                } else {
+                    // Barang rusak dicatat ke lokasi DAMAGED
+                    $dmgVarId = (int)$vi['variation_id'];
+                    $dmgQty   = (int)$vi['qty'];
+                    $dmgLocId = getLocationIdByCode($db, 'DAMAGED');
+                    $pIdDmg   = ensureVariationBalances($db, $dmgVarId);
+                    $lockedD  = lockVariationBalances($db, $dmgVarId, [$dmgLocId]);
+                    $bDmg     = (int)$lockedD[$dmgLocId]['quantity'];
+                    $aDmg     = $bDmg + $dmgQty;
+                    $db->prepare("UPDATE inventory_balances SET quantity = ? WHERE id = ?")->execute([$aDmg, $lockedD[$dmgLocId]['id']]);
+                    logStockMovement($db, [
+                        'product_id'              => $pIdDmg,
+                        'product_variation_id'    => $dmgVarId,
+                        'movement_type'           => 'RETURN',
+                        'quantity'                => $dmgQty,
+                        'destination_location_id' => $dmgLocId,
+                        'before_dest_qty'         => $bDmg,
+                        'after_dest_qty'          => $aDmg,
+                        'reference_code'          => $returnNumber,
+                        'notes'                   => "Retur kondisi {$vi['condition']} #$returnNumber",
+                        'created_by'              => $cashierId,
+                    ]);
                 }
             }
             
@@ -683,14 +708,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute([$varId]);
                 $variation = $stmt->fetch();
                 if (!$variation) throw new Exception('Produk tambahan tidak ditemukan.');
-                if ((int)$variation['stock_qty'] < $qty) throw new Exception("Stok {$variation['product_name']} tidak cukup.");
+                $bd = getVariationStockBreakdown($db, $varId);
+                if ($bd['pos_available_qty'] < $qty) throw new Exception("Stok Rak Toko {$variation['product_name']} tidak cukup (Tersedia: {$bd['pos_available_qty']}).");
                 $price = getSellingPrice($varId, $qty, 'Umum');
                 $subtotal = $price * $qty;
                 $totalAdded += $subtotal;
                 $editItems[] = ['variation_id'=>$varId, 'product_name'=>$variation['product_name'], 'variation_name'=>$variation['variation_name'], 'qty'=>$qty, 'unit_price'=>$price, 'subtotal'=>$subtotal, 'type'=>'added'];
                 $db->prepare("INSERT INTO sale_details (sale_id, product_variation_id, product_name, variation_name, qty, unit_price) VALUES (?,?,?,?,?,?)")
                    ->execute([$saleId, $varId, $variation['product_name'], $variation['variation_name'], $qty, $price]);
-                $db->prepare("UPDATE product_variations SET stock_qty = stock_qty - ? WHERE id = ?")->execute([$qty, $varId]);
+                posDeductShelfStock($db, $varId, $qty, $sale['invoice_number'], $cashierId, "Edit transaksi (tambah item) #{$sale['invoice_number']}");
             }
             foreach ($returnItems as $item) {
                 $detailId = (int)($item['sale_detail_id'] ?? 0);
@@ -707,7 +733,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $subtotal = $detail['unit_price'] * $qty;
                 $totalReturned += $subtotal;
                 $editItems[] = ['variation_id'=>$detail['product_variation_id'], 'product_name'=>$detail['product_name'], 'variation_name'=>$detail['variation_name'], 'qty'=>$qty, 'unit_price'=>$detail['unit_price'], 'subtotal'=>$subtotal, 'type'=>'returned'];
-                $db->prepare("UPDATE product_variations SET stock_qty = stock_qty + ? WHERE id = ?")->execute([$qty, $detail['product_variation_id']]);
+                posRestoreShelfStock($db, (int)$detail['product_variation_id'], $qty, $sale['invoice_number'], $cashierId, "Edit transaksi (retur item) #{$sale['invoice_number']}", 'RETURN');
             }
             if (!$editItems) throw new Exception('Tidak ada perubahan yang valid.');
             $before = (float)$sale['grand_total'];
@@ -757,36 +783,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             $db->beginTransaction();
             
-            // If confirming: reduce stock
-            if ($newStatus === 'Confirmed' && in_array($sale['status'], ['Pending'])) {
-                $stmt = $db->prepare("SELECT sd.product_variation_id, sd.qty FROM sale_details sd WHERE sd.sale_id = ?");
-                $stmt->execute([$saleId]);
-                $items = $stmt->fetchAll();
-                
-                foreach ($items as $item) {
-                    $stmtStock = $db->prepare("SELECT stock_qty FROM product_variations WHERE id = ? FOR UPDATE");
-                    $stmtStock->execute([$item['product_variation_id']]);
-                    $currentStock = (int)$stmtStock->fetchColumn();
-                    
-                    if ($currentStock < $item['qty']) {
-                        throw new Exception("Stok tidak cukup untuk memproses pesanan ini.");
-                    }
-                    
-                    $db->prepare("UPDATE product_variations SET stock_qty = stock_qty - ? WHERE id = ?")
-                       ->execute([$item['qty'], $item['product_variation_id']]);
-                }
+            // Jika status menjadi Shipped / Completed -> lakukan fulfillment (potong fisik + lepas reservasi)
+            if (in_array($newStatus, ['Shipped', 'Completed'], true) && in_array($sale['status'], ['Pending', 'Confirmed', 'Processing', 'Ready'], true)) {
+                ecommerceFulfillOrder($db, $saleId, $sale['invoice_number'], $cashierId, "Fulfillment status $newStatus");
             }
             
-            // If cancelling confirmed order: restore stock
-            if ($newStatus === 'Cancelled' && in_array($sale['status'], ['Confirmed', 'Processing', 'Ready'])) {
-                $stmt = $db->prepare("SELECT sd.product_variation_id, sd.qty FROM sale_details sd WHERE sd.sale_id = ?");
-                $stmt->execute([$saleId]);
-                $items = $stmt->fetchAll();
-                
-                foreach ($items as $item) {
-                    $db->prepare("UPDATE product_variations SET stock_qty = stock_qty + ? WHERE id = ?")
-                       ->execute([$item['qty'], $item['product_variation_id']]);
-                }
+            // Jika dibatalkan -> lepas reservasi atau kembalikan stok jika sudah fulfilled
+            if ($newStatus === 'Cancelled' && in_array($sale['status'], ['Pending', 'Confirmed', 'Processing', 'Ready', 'Shipped'], true)) {
+                ecommerceReleaseOrRestoreOrder($db, $saleId, $sale['invoice_number'], $cashierId, "Pesanan dibatalkan: $rejectReason");
             }
             
             $notes = $sale['notes'];

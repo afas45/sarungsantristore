@@ -18,13 +18,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (isset($_SESSION['shop_cart'][$index])) {
             $varId = $_SESSION['shop_cart'][$index]['variation_id'];
             
-            // Check stock availability
-            $stmt = $db->prepare("SELECT stock_qty FROM product_variations WHERE id = ?");
-            $stmt->execute([$varId]);
-            $stockQty = $stmt->fetchColumn();
+            // Check E-Commerce available stock (WAREHOUSE + STORE_SHELF - reserved)
+            $bd = getVariationStockBreakdown($db, (int)$varId);
+            $stockQty = $bd['ecommerce_available_qty'];
             
-            if ($qty > 0 && $stockQty !== false && $qty > $stockQty) {
-                flashMessage('error', 'Stok tidak mencukupi! Sisa stok: ' . $stockQty);
+            if ($qty > 0 && $qty > $stockQty) {
+                flashMessage('error', 'Stok tidak mencukupi! Sisa stok tersedia: ' . $stockQty);
                 redirect(BASE_URL . '/shop/cart.php');
                 exit;
             }

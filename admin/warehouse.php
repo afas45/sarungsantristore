@@ -1,0 +1,1241 @@
+<?php
+/**
+ * Sarung Santri Store - Menu Gudang (Multi-Lokasi & Transfer Dua Arah)
+ *
+ * Aturan stok:
+ *  - Kasir (POS) : hanya memotong Rak Toko (STORE_SHELF - reserved Rak)
+ *  - E-Commerce  : gabungan Rak Toko + Gudang - reservasi E-Commerce
+ *  - Transfer    : dua arah (WAREHOUSE <-> STORE_SHELF) dengan FOR UPDATE + idempotency key
+ */
+require_once __DIR__ . '/../config/app.php';
+requireRole(['Pemilik', 'Admin', 'Gudang']);
+
+$db = Database::conn();
+ensureWarehouseSchema($db);
+
+$pageTitle = 'Gudang & Stok';
+$breadcrumbs = [['label' => 'Inventaris'], ['label' => 'Gudang']];
+
+$locMap  = getLocationMap($db);
+$whId    = (int)($locMap['WAREHOUSE'] ?? 0);
+$shelfId = (int)($locMap['STORE_SHELF'] ?? 0);
+$dmgId   = (int)($locMap['DAMAGED'] ?? 0);
+
+// =============================================
+// HANDLE POST ACTIONS (via service layer)
+// =============================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action   = $_POST['action'] ?? '';
+    $userId   = (int)($_SESSION['user_id'] ?? 0);
+    $idemKey  = trim($_POST['idempotency_key'] ?? '');
+    $refCode  = sanitize($_POST['reference_code'] ?? '');
+    $notes    = sanitize($_POST['notes'] ?? '');
+    $retTab   = sanitize($_POST['return_tab'] ?? 'stocks');
+
+    try {
+        if ($action === 'transfer') {
+            $direction = strtoupper(sanitize($_POST['direction'] ?? 'TO_SHELF'));
+            $varIds    = $_POST['variation_id'] ?? [];
+            $qtys      = $_POST['qty'] ?? [];
+            $items     = [];
+            foreach ($varIds as $i => $vid) {
+                $vid = (int)$vid;
+                $q   = (int)($qtys[$i] ?? 0);
+                if ($vid > 0 && $q > 0) {
+                    $items[] = ['variation_id' => $vid, 'qty' => $q];
+                }
+            }
+            if ($refCode === '') {
+                $refCode = ($direction === 'TO_WAREHOUSE' ? 'TRF-WH-' : 'TRF-SH-') . date('Ymd-His');
+            }
+            $res = warehouseTransfer($db, $direction, $items, $refCode, $userId, $notes, $idemKey ?: null);
+            if (!empty($res['duplicate'])) {
+                flashMessage('info', 'Transfer ini sudah pernah diproses sebelumnya (idempotency check).');
+            } else {
+                flashMessage('success', $res['message'] . " (Ref: {$refCode})");
+                logActivity('Transfer Stok', 'Gudang', "Arah: $direction, Ref: $refCode");
+            }
+            redirect(BASE_URL . '/admin/warehouse.php?tab=transfer');
+        }
+
+        if ($action === 'receipt') {
+            $varIds = $_POST['variation_id'] ?? [];
+            $qtys   = $_POST['qty'] ?? [];
+            $items  = [];
+            foreach ($varIds as $i => $vid) {
+                $vid = (int)$vid;
+                $q   = (int)($qtys[$i] ?? 0);
+                if ($vid > 0 && $q > 0) {
+                    $items[] = ['variation_id' => $vid, 'qty' => $q];
+                }
+            }
+            if ($refCode === '') {
+                $refCode = 'WH-IN-' . date('Ymd-His');
+            }
+            $res = warehouseReceipt($db, $items, $refCode, $userId, $notes, $idemKey ?: null, 'WAREHOUSE');
+            if (!empty($res['duplicate'])) {
+                flashMessage('info', 'Barang masuk ini sudah pernah dicatat sebelumnya (idempotency check).');
+            } else {
+                flashMessage('success', $res['message'] . " (Ref: {$refCode})");
+                logActivity('Barang Masuk', 'Gudang', "Ref: $refCode");
+            }
+            redirect(BASE_URL . '/admin/warehouse.php?tab=receipt');
+        }
+
+        if ($action === 'adjust') {
+            $varId    = (int)($_POST['variation_id'] ?? 0);
+            $locCode  = strtoupper(sanitize($_POST['location'] ?? 'WAREHOUSE'));
+            $physQty  = (int)($_POST['physical_qty'] ?? 0);
+            $mvType   = strtoupper(sanitize($_POST['movement_type'] ?? 'ADJUSTMENT'));
+            if (!in_array($mvType, ['ADJUSTMENT', 'RETURN'], true)) $mvType = 'ADJUSTMENT';
+            if ($refCode === '') {
+                $refCode = 'ADJ-' . date('Ymd-His');
+            }
+            $res = warehouseAdjust($db, $varId, $locCode, $physQty, $refCode, $userId, $notes, $idemKey ?: null, $mvType);
+            if (!empty($res['duplicate'])) {
+                flashMessage('info', 'Penyesuaian stok ini sudah pernah diproses sebelumnya.');
+            } else {
+                flashMessage('success', $res['message']);
+                logActivity('Opname Lokasi', 'Gudang', "Lokasi: $locCode, Var #$varId, Fisik: $physQty");
+            }
+            redirect(BASE_URL . '/admin/warehouse.php?tab=adjust');
+        }
+    } catch (Exception $e) {
+        flashMessage('error', $e->getMessage());
+        redirect(BASE_URL . '/admin/warehouse.php?tab=' . urlencode($retTab));
+    }
+}
+
+// =============================================
+// FILTERS & TAB
+// =============================================
+$activeTab = $_GET['tab'] ?? 'stocks';
+if (!in_array($activeTab, ['stocks', 'transfer', 'receipt', 'adjust', 'movements'], true)) {
+    $activeTab = 'stocks';
+}
+$search     = sanitize($_GET['search'] ?? '');
+$statusF    = sanitize($_GET['status'] ?? '');
+$mvLocation = strtoupper(sanitize($_GET['mv_location'] ?? ''));
+$mvType     = strtoupper(sanitize($_GET['mv_type'] ?? ''));
+$mvVarId    = (int)($_GET['mv_var_id'] ?? 0);
+
+// Fetch all active variations with stock breakdown & thumbnails
+$allVars = $db->query("
+    SELECT
+        pv.id AS variation_id,
+        pv.product_id,
+        p.name AS product_name,
+        p.sku AS product_sku,
+        p.image AS product_image,
+        pv.variation_name,
+        pv.sku AS variation_sku,
+        pv.image AS var_image,
+        c.name AS category_name,
+        COALESCE(ib_w.quantity, 0) AS warehouse_qty,
+        COALESCE(ib_w.reserved_ecommerce_qty, 0) AS warehouse_reserved,
+        COALESCE(ib_s.quantity, 0) AS shelf_qty,
+        COALESCE(ib_s.reserved_ecommerce_qty, 0) AS shelf_reserved,
+        COALESCE(ib_d.quantity, 0) AS damaged_qty,
+        COALESCE(ib_s.min_stock, pv.min_stock, 5) AS min_stock
+    FROM product_variations pv
+    JOIN products p ON p.id = pv.product_id
+    LEFT JOIN categories c ON c.id = p.category_id
+    LEFT JOIN inventory_balances ib_w ON ib_w.product_variation_id = pv.id AND ib_w.location_id = $whId
+    LEFT JOIN inventory_balances ib_s ON ib_s.product_variation_id = pv.id AND ib_s.location_id = $shelfId
+    LEFT JOIN inventory_balances ib_d ON ib_d.product_variation_id = pv.id AND ib_d.location_id = $dmgId
+    WHERE p.is_active = 1 AND pv.is_active = 1
+    ORDER BY p.name ASC, pv.variation_name ASC
+")->fetchAll(PDO::FETCH_ASSOC);
+
+$totals = [
+    'warehouse' => 0,
+    'shelf'     => 0,
+    'damaged'   => 0,
+    'reserved'  => 0,
+    'ecom_avail'=> 0,
+    'critical'  => 0,
+];
+$filteredStocks = [];
+foreach ($allVars as &$r) {
+    $r['warehouse_qty']      = (int)$r['warehouse_qty'];
+    $r['shelf_qty']          = (int)$r['shelf_qty'];
+    $r['damaged_qty']        = (int)$r['damaged_qty'];
+    $r['warehouse_reserved'] = (int)$r['warehouse_reserved'];
+    $r['shelf_reserved']     = (int)$r['shelf_reserved'];
+    $r['reserved_qty']       = $r['warehouse_reserved'] + $r['shelf_reserved'];
+    $r['total_sellable']     = $r['warehouse_qty'] + $r['shelf_qty'];
+    $r['pos_available']      = max(0, $r['shelf_qty'] - $r['shelf_reserved']);
+    $r['ecom_available']     = max(0, $r['total_sellable'] - $r['reserved_qty']);
+    $r['min_stock']          = (int)$r['min_stock'];
+    $r['display_name']       = $r['product_name'] . (!empty($r['variation_name']) ? ' - ' . $r['variation_name'] : '');
+    $r['thumb']              = !empty($r['var_image']) ? $r['var_image'] : ($r['product_image'] ?? '');
+
+    if ($r['shelf_qty'] <= 0 && $r['warehouse_qty'] <= 0) {
+        $r['status'] = 'EMPTY';
+    } elseif ($r['shelf_qty'] <= $r['min_stock'] || $r['total_sellable'] <= $r['min_stock']) {
+        $r['status'] = 'CRITICAL';
+    } else {
+        $r['status'] = 'OK';
+    }
+
+    $totals['warehouse']  += $r['warehouse_qty'];
+    $totals['shelf']      += $r['shelf_qty'];
+    $totals['damaged']    += $r['damaged_qty'];
+    $totals['reserved']   += $r['reserved_qty'];
+    $totals['ecom_avail'] += $r['ecom_available'];
+    if ($r['status'] !== 'OK') $totals['critical']++;
+
+    if ($search !== '' && mb_stripos($r['display_name'] . ' ' . $r['variation_sku'] . ' ' . $r['product_sku'] . ' ' . ($r['category_name'] ?? ''), $search) === false) continue;
+    if ($statusF === 'critical' && $r['status'] !== 'CRITICAL') continue;
+    if ($statusF === 'empty' && $r['status'] !== 'EMPTY') continue;
+    if ($statusF === 'low' && $r['status'] === 'OK') continue;
+    if ($statusF === 'ok' && $r['status'] !== 'OK') continue;
+    $filteredStocks[] = $r;
+}
+unset($r);
+
+// Export CSV saldo stok gudang
+if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+    while (ob_get_level() > 0) ob_end_clean();
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename=stok_gudang_' . date('Ymd_His') . '.csv');
+    $out = fopen('php://output', 'w');
+    fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
+    fputcsv($out, ['SKU', 'Produk', 'Varian', 'Kategori', 'Stok Gudang', 'Stok Rak Toko', 'Total (Rak+Gudang)', 'Reservasi E-Com', 'Tersedia POS (Rak)', 'Tersedia E-Com', 'Rusak/Retur', 'Status']);
+    foreach ($filteredStocks as $r) {
+        fputcsv($out, [
+            $r['variation_sku'],
+            $r['product_name'],
+            $r['variation_name'] ?: '-',
+            $r['category_name'] ?: '-',
+            $r['warehouse_qty'],
+            $r['shelf_qty'],
+            $r['total_sellable'],
+            $r['reserved_qty'],
+            $r['pos_available'],
+            $r['ecom_available'],
+            $r['damaged_qty'],
+            $r['status'],
+        ]);
+    }
+    fclose($out);
+    exit;
+}
+
+// Fetch movements log (only when viewing movements tab)
+$movements = [];
+if ($activeTab === 'movements') {
+    $mvWhere = "WHERE 1=1";
+    $mvParams = [];
+    if ($mvVarId > 0) {
+        $mvWhere .= " AND sm.product_variation_id = ?";
+        $mvParams[] = $mvVarId;
+    }
+    if ($mvLocation !== '' && isset($locMap[$mvLocation])) {
+        $lid = $locMap[$mvLocation];
+        $mvWhere .= " AND (sm.source_location_id = ? OR sm.destination_location_id = ?)";
+        $mvParams[] = $lid;
+        $mvParams[] = $lid;
+    }
+    if ($mvType !== '') {
+        $mvWhere .= " AND sm.movement_type = ?";
+        $mvParams[] = $mvType;
+    }
+    $mvStmt = $db->prepare("
+        SELECT sm.*, p.name AS product_name, pv.variation_name, pv.sku AS variation_sku,
+               ls.name AS source_name, ld.name AS dest_name, u.full_name AS actor_name
+        FROM stock_movements sm
+        JOIN products p ON p.id = sm.product_id
+        JOIN product_variations pv ON pv.id = sm.product_variation_id
+        LEFT JOIN locations ls ON ls.id = sm.source_location_id
+        LEFT JOIN locations ld ON ld.id = sm.destination_location_id
+        LEFT JOIN users u ON u.id = sm.created_by
+        $mvWhere
+        ORDER BY sm.created_at DESC, sm.id DESC
+        LIMIT 200
+    ");
+    $mvStmt->execute($mvParams);
+    $movements = $mvStmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+$movementLabels = [
+    'PURCHASE_IN'           => ['label' => 'Barang Masuk',     'bg' => '#dcfce7', 'color' => '#166534', 'icon' => 'package-plus'],
+    'TRANSFER_TO_SHELF'     => ['label' => 'Gudang → Rak',     'bg' => '#dbeafe', 'color' => '#1d4ed8', 'icon' => 'arrow-right-circle'],
+    'TRANSFER_TO_WAREHOUSE' => ['label' => 'Rak → Gudang',     'bg' => '#e0e7ff', 'color' => '#4338ca', 'icon' => 'arrow-left-circle'],
+    'POS_SALE_OUT'          => ['label' => 'Keluar POS',       'bg' => '#fee2e2', 'color' => '#b91c1c', 'icon' => 'shopping-cart'],
+    'ECOM_RESERVE'          => ['label' => 'Reservasi E-Com',  'bg' => '#fef3c7', 'color' => '#b45309', 'icon' => 'clock'],
+    'ECOM_RELEASE'          => ['label' => 'Batal Reservasi',  'bg' => '#f1f5f9', 'color' => '#334155', 'icon' => 'rotate-ccw'],
+    'ECOM_FULFILL_OUT'      => ['label' => 'Kirim E-Com',      'bg' => '#ffedd5', 'color' => '#c2410c', 'icon' => 'truck'],
+    'ADJUSTMENT'            => ['label' => 'Opname / Koreksi', 'bg' => '#f3e8ff', 'color' => '#7e22ce', 'icon' => 'clipboard-check'],
+    'RETURN'                => ['label' => 'Retur',            'bg' => '#ccfbf1', 'color' => '#0f766e', 'icon' => 'corner-down-left'],
+];
+
+$formIdemKeyTransfer = 'trf-' . bin2hex(random_bytes(8));
+$formIdemKeyReceipt  = 'rcp-' . bin2hex(random_bytes(8));
+$formIdemKeyAdjust   = 'adj-' . bin2hex(random_bytes(8));
+
+include INCLUDES_PATH . '/header.php';
+?>
+
+<style>
+/* ===== WAREHOUSE — NATIVE ADMIN THEME ===== */
+.wh-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: 16px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+.wh-tabs::-webkit-scrollbar { height: 0; }
+.wh-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 10px 14px 12px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--gray-500);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color 0.15s ease;
+}
+.wh-tab:hover { color: var(--primary-700); }
+.wh-tab.active { color: var(--primary-700); }
+.wh-tab.active::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: -1px;
+    height: 2.5px;
+    border-radius: 999px;
+    background: var(--primary-600);
+}
+.wh-tab-count {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--gray-100);
+    color: var(--gray-600);
+}
+.wh-tab.active .wh-tab-count {
+    background: var(--primary-50);
+    color: var(--primary-700);
+}
+
+.wh-table-compact thead th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: #fdf8f6;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    padding: 10px 14px !important;
+    font-size: 0.75rem;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+.wh-table-compact tbody td {
+    padding: 10px 14px !important;
+    vertical-align: middle;
+    font-size: 0.84rem;
+}
+
+.wh-prod {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 220px;
+}
+.wh-thumb {
+    width: 40px;
+    height: 40px;
+    border-radius: 6px;
+    object-fit: cover;
+    border: 1px solid var(--gray-200);
+    flex-shrink: 0;
+    background: var(--gray-50);
+}
+.wh-thumb-ph {
+    width: 40px;
+    height: 40px;
+    border-radius: 6px;
+    background: var(--gray-100);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--gray-400);
+    flex-shrink: 0;
+}
+.wh-sku-code {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--gray-600);
+    background: var(--gray-100);
+    padding: 1px 6px;
+    border-radius: 4px;
+}
+.wh-qty-wh    { background: #eff6ff; color: #1d4ed8; font-weight: 700; padding: 3px 9px; border-radius: 6px; font-size: 0.84rem; font-variant-numeric: tabular-nums; display: inline-block; min-width: 42px; }
+.wh-qty-shelf { background: #f0fdf4; color: #15803d; font-weight: 700; padding: 3px 9px; border-radius: 6px; font-size: 0.84rem; font-variant-numeric: tabular-nums; display: inline-block; min-width: 42px; }
+.wh-qty-zero  { background: var(--gray-100); color: var(--gray-400); font-weight: 600; padding: 3px 9px; border-radius: 6px; font-size: 0.84rem; font-variant-numeric: tabular-nums; display: inline-block; min-width: 42px; }
+
+.wh-seg {
+    display: inline-flex;
+    background: var(--gray-100);
+    border-radius: var(--border-radius-sm);
+    padding: 3px;
+    gap: 2px;
+}
+.wh-seg a {
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--gray-600);
+    text-decoration: none;
+    white-space: nowrap;
+}
+.wh-seg a:hover { color: var(--gray-900); }
+.wh-seg a.active {
+    background: #fff;
+    color: var(--gray-900);
+    box-shadow: var(--shadow-xs);
+}
+.wh-seg a.danger.active { color: var(--danger); }
+
+.wh-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 310px;
+    gap: 16px;
+    align-items: start;
+}
+.wh-summary-card {
+    position: sticky;
+    top: 84px;
+}
+.wh-summary-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.84rem;
+    color: var(--gray-600);
+    padding: 8px 0;
+    border-bottom: 1px dashed var(--border-color);
+}
+.wh-summary-row:last-of-type { border-bottom: none; }
+.wh-summary-row strong {
+    color: var(--gray-900);
+    font-variant-numeric: tabular-nums;
+}
+
+.wh-dir-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+}
+.wh-dir-btn {
+    border: 1.5px solid var(--border-color);
+    border-radius: var(--border-radius-sm);
+    padding: 13px 15px;
+    background: #fff;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    text-align: left;
+    transition: all 0.15s ease;
+}
+.wh-dir-btn:hover { border-color: var(--primary-400); background: var(--primary-50); }
+.wh-dir-btn.active {
+    border-color: var(--primary-600);
+    background: #fdf8f6;
+    box-shadow: 0 0 0 2px rgba(188, 57, 8, 0.12);
+}
+.wh-dir-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--gray-100);
+    color: var(--gray-600);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.wh-dir-btn.active .wh-dir-icon {
+    background: var(--primary-600);
+    color: #fff;
+}
+.wh-dir-name { font-weight: 700; font-size: 0.88rem; color: var(--gray-900); }
+.wh-dir-hint { font-size: 0.74rem; color: var(--gray-500); margin-top: 1px; }
+
+.wh-rows-box {
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-sm);
+    overflow: hidden;
+    background: #fff;
+}
+.wh-row-item {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.wh-row-item:last-child { border-bottom: none; }
+.wh-row-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.wh-row-preview {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 0.76rem;
+    color: var(--gray-600);
+    background: var(--gray-50);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-variant-numeric: tabular-nums;
+}
+.wh-row-preview .sep { color: var(--gray-300); }
+.wh-row-err { color: var(--danger); font-size: 0.74rem; font-weight: 700; }
+.wh-icon-del {
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: #fff;
+    color: var(--gray-400);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.wh-icon-del:hover { color: var(--danger); border-color: #fecaca; background: #fef2f2; }
+
+@media (max-width: 1024px) {
+    .wh-split { grid-template-columns: 1fr; }
+    .wh-summary-card { position: static; }
+}
+@media (max-width: 768px) {
+    .stats-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 10px !important; }
+    .stats-grid .stat-card { padding: 12px 10px !important; flex-direction: column !important; align-items: flex-start !important; min-height: 110px !important; gap: 8px !important; border-radius: 12px !important; }
+    .stats-grid .stat-icon { width: 36px !important; height: 36px !important; border-radius: 10px !important; margin: 0 0 2px 0 !important; }
+    .stats-grid .stat-label { font-size: 0.72rem !important; }
+    .stats-grid .stat-value { font-size: clamp(0.95rem, 3.6vw, 1.2rem) !important; }
+    .stats-grid .stat-change { font-size: 0.65rem !important; }
+    .wh-dir-grid { grid-template-columns: 1fr; }
+}
+</style>
+
+<!-- Stats Overview (Seragam dengan Monitor Stok & Dashboard) -->
+<div class="stats-grid" style="margin-bottom: 20px;">
+    <div class="stat-card success">
+        <div class="stat-icon success">
+            <i data-lucide="warehouse" style="width:22px;height:22px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Stok Gudang</div>
+            <div class="stat-value"><?= number_format($totals['warehouse']) ?></div>
+            <div class="stat-change">unit tersimpan</div>
+        </div>
+    </div>
+
+    <div class="stat-card info">
+        <div class="stat-icon info">
+            <i data-lucide="store" style="width:22px;height:22px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Stok Rak Toko</div>
+            <div class="stat-value"><?= number_format($totals['shelf']) ?></div>
+            <div class="stat-change">siap di Kasir</div>
+        </div>
+    </div>
+
+    <div class="stat-card primary">
+        <div class="stat-icon primary">
+            <i data-lucide="shopping-bag" style="width:22px;height:22px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Tersedia E-Com</div>
+            <div class="stat-value"><?= number_format($totals['ecom_avail']) ?></div>
+            <div class="stat-change"><?= $totals['reserved'] > 0 ? number_format($totals['reserved']) . ' unit direservasi' : 'pcs real-time' ?></div>
+        </div>
+    </div>
+
+    <div class="stat-card warning">
+        <div class="stat-icon warning">
+            <i data-lucide="alert-circle" style="width:22px;height:22px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Perlu Restock</div>
+            <div class="stat-value"><?= number_format($totals['critical']) ?></div>
+            <div class="stat-change">varian kritis / habis</div>
+        </div>
+    </div>
+</div>
+
+<!-- Tabs -->
+<nav class="wh-tabs" aria-label="Navigasi Gudang">
+    <a href="?tab=stocks" class="wh-tab <?= $activeTab === 'stocks' ? 'active' : '' ?>">
+        <i data-lucide="boxes" style="width:15px;height:15px;"></i> Saldo Stok
+        <span class="wh-tab-count"><?= count($allVars) ?></span>
+    </a>
+    <a href="?tab=transfer" class="wh-tab <?= $activeTab === 'transfer' ? 'active' : '' ?>">
+        <i data-lucide="arrow-left-right" style="width:15px;height:15px;"></i> Transfer
+    </a>
+    <a href="?tab=receipt" class="wh-tab <?= $activeTab === 'receipt' ? 'active' : '' ?>">
+        <i data-lucide="package-plus" style="width:15px;height:15px;"></i> Barang Masuk
+    </a>
+    <a href="?tab=adjust" class="wh-tab <?= $activeTab === 'adjust' ? 'active' : '' ?>">
+        <i data-lucide="clipboard-check" style="width:15px;height:15px;"></i> Opname
+    </a>
+    <a href="?tab=movements" class="wh-tab <?= $activeTab === 'movements' ? 'active' : '' ?>">
+        <i data-lucide="history" style="width:15px;height:15px;"></i> Mutasi
+    </a>
+</nav>
+
+<?php if ($activeTab === 'stocks'): ?>
+<!-- ========== TAB 1: SALDO STOK ========== -->
+<div class="toolbar">
+    <form method="GET" style="display:flex; gap:8px; align-items:center; flex:1; flex-wrap:wrap;">
+        <input type="hidden" name="tab" value="stocks">
+        <input type="hidden" name="status" value="<?= htmlspecialchars($statusF) ?>">
+        <div class="search-box" style="flex:1; max-width:280px; margin-right:4px;">
+            <svg class="search-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input type="text" name="search" class="form-control" placeholder="Cari produk, SKU, varian..." value="<?= htmlspecialchars($search) ?>">
+        </div>
+        <div class="wh-seg">
+            <?php $sBase = '?tab=stocks&search=' . urlencode($search); ?>
+            <a href="<?= $sBase ?>" class="<?= $statusF === '' ? 'active' : '' ?>">Semua</a>
+            <a href="<?= $sBase ?>&status=low" class="danger <?= $statusF === 'low' ? 'active' : '' ?>">Kritis (<?= $totals['critical'] ?>)</a>
+            <a href="<?= $sBase ?>&status=ok" class="<?= $statusF === 'ok' ? 'active' : '' ?>">Aman</a>
+        </div>
+    </form>
+    <div class="filter-group">
+        <?php if ($search || $statusF): ?>
+            <a href="?tab=stocks" class="btn btn-ghost">✕ Reset</a>
+        <?php endif; ?>
+        <a href="?tab=stocks&search=<?= urlencode($search) ?>&status=<?= urlencode($statusF) ?>&export=csv" class="btn btn-outline" style="gap:6px; color:darkred; border-color:darkred;">
+            <i data-lucide="download" style="width:15px;height:15px;"></i> Ekspor CSV
+        </a>
+        <a href="?tab=transfer" class="btn btn-primary" style="gap:6px;">
+            <i data-lucide="arrow-left-right" style="width:15px;height:15px;"></i> Transfer Stok
+        </a>
+    </div>
+</div>
+
+<div class="card">
+    <div class="table-responsive">
+        <?php if (empty($filteredStocks)): ?>
+        <div style="padding:56px 20px; text-align:center; color:var(--gray-400);">
+            <i data-lucide="package-search" style="width:36px;height:36px;margin-bottom:10px;opacity:0.5;"></i>
+            <div style="font-weight:600; color:var(--gray-700); margin-bottom:4px;">Tidak ada data produk</div>
+            <div style="font-size:0.84rem;">Coba ubah kata kunci pencarian atau filter status.</div>
+        </div>
+        <?php else: ?>
+        <table class="table wh-table-compact" style="margin:0;">
+            <thead>
+                <tr>
+                    <th>Produk</th>
+                    <th style="text-align:center; width:110px;">Gudang</th>
+                    <th style="text-align:center; width:110px;">Rak Toko</th>
+                    <th style="text-align:center; width:110px;">Total</th>
+                    <th style="text-align:center; width:110px;">Status</th>
+                    <th style="text-align:right; width:145px;">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($filteredStocks as $row): ?>
+                    <tr>
+                        <td>
+                            <div class="wh-prod">
+                                <?php if (!empty($row['thumb'])): ?>
+                                    <img src="<?= BASE_URL . '/' . htmlspecialchars($row['thumb']) ?>" class="wh-thumb" alt="" loading="lazy">
+                                <?php else: ?>
+                                    <div class="wh-thumb-ph"><i data-lucide="package" style="width:18px;height:18px;"></i></div>
+                                <?php endif; ?>
+                                <div style="min-width:0;">
+                                    <div style="font-weight:700; color:var(--gray-900); line-height:1.25;"><?= htmlspecialchars($row['product_name']) ?></div>
+                                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:0.74rem; color:var(--gray-500); margin-top:2px;">
+                                        <span><?= htmlspecialchars($row['variation_name'] ?: 'Default') ?></span>
+                                        <span class="wh-sku-code"><?= htmlspecialchars($row['variation_sku']) ?></span>
+                                        <?php if ($row['damaged_qty'] > 0): ?>
+                                            <span class="badge badge-danger" style="font-size:0.65rem; padding:1px 6px;">Rusak: <?= $row['damaged_qty'] ?></span>
+                                        <?php endif; ?>
+                                    </div>
+                                </div>
+                            </div>
+                        </td>
+                        <td style="text-align:center; white-space:nowrap;">
+                            <span class="<?= $row['warehouse_qty'] > 0 ? 'wh-qty-wh' : 'wh-qty-zero' ?>"><?= number_format($row['warehouse_qty']) ?></span>
+                        </td>
+                        <td style="text-align:center; white-space:nowrap;">
+                            <span class="<?= $row['shelf_qty'] > 0 ? 'wh-qty-shelf' : 'wh-qty-zero' ?>"><?= number_format($row['shelf_qty']) ?></span>
+                        </td>
+                        <td style="text-align:center; white-space:nowrap;">
+                            <div style="font-weight:800; color:var(--gray-900); font-variant-numeric:tabular-nums;"><?= number_format($row['total_sellable']) ?> pcs</div>
+                            <?php if ($row['reserved_qty'] > 0): ?>
+                                <div style="font-size:0.69rem; font-weight:600; color:#b45309;"><?= $row['reserved_qty'] ?> direservasi</div>
+                            <?php endif; ?>
+                        </td>
+                        <td style="text-align:center; white-space:nowrap;">
+                            <?php if ($row['status'] === 'EMPTY'): ?>
+                                <span class="badge badge-danger">Habis</span>
+                            <?php elseif ($row['status'] === 'CRITICAL'): ?>
+                                <span class="badge badge-warning">Kritis</span>
+                            <?php else: ?>
+                                <span class="badge badge-success">Aman</span>
+                            <?php endif; ?>
+                        </td>
+                        <td style="text-align:right; white-space:nowrap;">
+                            <div style="display:inline-flex; gap:4px; align-items:center;">
+                                <a href="?tab=transfer&var_id=<?= $row['variation_id'] ?>" class="btn btn-sm btn-outline" style="gap:4px;">
+                                    <i data-lucide="arrow-left-right" style="width:13px;height:13px;"></i> Transfer
+                                </a>
+                                <a href="?tab=movements&mv_var_id=<?= $row['variation_id'] ?>" class="btn btn-sm btn-ghost btn-icon" title="Riwayat Mutasi">
+                                    <i data-lucide="history" style="width:15px;height:15px;"></i>
+                                </a>
+                            </div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+        <?php endif; ?>
+    </div>
+    <div class="card-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div class="text-sm text-muted">Menampilkan <strong><?= count($filteredStocks) ?></strong> dari <strong><?= count($allVars) ?></strong> varian aktif</div>
+        <div class="text-xs text-muted">Kasir hanya memotong <strong>Rak Toko</strong> · E-Commerce memakai <strong>Total − Reservasi</strong></div>
+    </div>
+</div>
+
+<?php elseif ($activeTab === 'transfer'): ?>
+<!-- ========== TAB 2: TRANSFER DUA ARAH ========== -->
+<form method="POST" id="formTransfer" class="wh-split">
+    <input type="hidden" name="action" value="transfer">
+    <input type="hidden" name="return_tab" value="transfer">
+    <input type="hidden" name="idempotency_key" value="<?= htmlspecialchars($formIdemKeyTransfer) ?>">
+    <input type="hidden" name="direction" id="transferDirection" value="TO_SHELF">
+
+    <div class="card">
+        <div class="card-header">
+            <div>
+                <h3 class="card-title" style="margin:0;">Transfer Stok</h3>
+                <div class="text-xs text-muted" style="margin-top:2px;">Pindahkan stok dua arah antara Gudang dan Rak Toko.</div>
+            </div>
+        </div>
+        <div class="card-body" style="display:flex; flex-direction:column; gap:18px;">
+            <div>
+                <label class="form-label" style="margin-bottom:8px;">Arah Transfer</label>
+                <div class="wh-dir-grid">
+                    <button type="button" class="wh-dir-btn active" data-dir="TO_SHELF" onclick="setTransferDirection('TO_SHELF')">
+                        <div class="wh-dir-icon"><i data-lucide="arrow-right" style="width:18px;height:18px;"></i></div>
+                        <div>
+                            <div class="wh-dir-name">Gudang → Rak Toko</div>
+                            <div class="wh-dir-hint">Isi stok untuk dijual di Kasir</div>
+                        </div>
+                    </button>
+                    <button type="button" class="wh-dir-btn" data-dir="TO_WAREHOUSE" onclick="setTransferDirection('TO_WAREHOUSE')">
+                        <div class="wh-dir-icon"><i data-lucide="arrow-left" style="width:18px;height:18px;"></i></div>
+                        <div>
+                            <div class="wh-dir-name">Rak Toko → Gudang</div>
+                            <div class="wh-dir-hint">Tarik stok kembali ke Gudang</div>
+                        </div>
+                    </button>
+                </div>
+            </div>
+
+            <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <label class="form-label" style="margin:0;">Daftar Item</label>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="addTransferRow()" style="gap:5px;">
+                        <i data-lucide="plus" style="width:14px;height:14px;"></i> Tambah Item
+                    </button>
+                </div>
+                <div id="transferRows" class="wh-rows-box"></div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label">Kode Referensi</label>
+                    <input type="text" name="reference_code" class="form-control" placeholder="Otomatis jika dikosongkan">
+                </div>
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label">Catatan</label>
+                    <input type="text" name="notes" class="form-control" placeholder="Mis. Restock akhir pekan">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <aside class="card wh-summary-card">
+        <div class="card-header">
+            <h3 class="card-title" style="margin:0;">Ringkasan Transfer</h3>
+        </div>
+        <div class="card-body" style="display:flex; flex-direction:column; gap:12px;">
+            <div>
+                <div class="wh-summary-row"><span>Arah</span><strong id="trfSumDir">Gudang → Rak</strong></div>
+                <div class="wh-summary-row"><span>Jumlah Varian</span><strong id="trfSumItems">0 varian</strong></div>
+                <div class="wh-summary-row"><span>Total Unit</span><strong id="trfSumQty" style="color:var(--primary-700);">0 pcs</strong></div>
+            </div>
+            <div style="font-size:0.77rem; line-height:1.5; color:var(--gray-500); background:var(--gray-50); border-radius:6px; padding:10px 12px;">
+                Unit yang sedang direservasi pesanan E-Commerce tidak dapat dipindahkan. Mutasi otomatis tercatat di tab <strong>Mutasi</strong>.
+            </div>
+            <button type="submit" id="trfSubmitBtn" class="btn btn-primary" style="width:100%; justify-content:center; gap:6px;" onclick="return confirm('Proses transfer stok sekarang?')">
+                <i data-lucide="check" style="width:15px;height:15px;"></i> Proses Transfer
+            </button>
+            <a href="?tab=stocks" class="btn btn-outline btn-sm" style="width:100%; justify-content:center;">Kembali ke Saldo Stok</a>
+        </div>
+    </aside>
+</form>
+
+<?php elseif ($activeTab === 'receipt'): ?>
+<!-- ========== TAB 3: BARANG MASUK ========== -->
+<form method="POST" class="wh-split">
+    <input type="hidden" name="action" value="receipt">
+    <input type="hidden" name="return_tab" value="receipt">
+    <input type="hidden" name="idempotency_key" value="<?= htmlspecialchars($formIdemKeyReceipt) ?>">
+
+    <div class="card">
+        <div class="card-header">
+            <div>
+                <h3 class="card-title" style="margin:0;">Barang Masuk ke Gudang</h3>
+                <div class="text-xs text-muted" style="margin-top:2px;">Catat stok masuk dari PO atau supplier ke lokasi Gudang.</div>
+            </div>
+        </div>
+        <div class="card-body" style="display:flex; flex-direction:column; gap:18px;">
+            <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <label class="form-label" style="margin:0;">Daftar Item Masuk</label>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="addReceiptRow()" style="gap:5px;">
+                        <i data-lucide="plus" style="width:14px;height:14px;"></i> Tambah Item
+                    </button>
+                </div>
+                <div id="receiptRows" class="wh-rows-box"></div>
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label">No. PO / Surat Jalan</label>
+                    <input type="text" name="reference_code" class="form-control" placeholder="Otomatis jika dikosongkan">
+                </div>
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label">Supplier / Catatan</label>
+                    <input type="text" name="notes" class="form-control" placeholder="Catatan penerimaan barang">
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <aside class="card wh-summary-card">
+        <div class="card-header">
+            <h3 class="card-title" style="margin:0;">Ringkasan Penerimaan</h3>
+        </div>
+        <div class="card-body" style="display:flex; flex-direction:column; gap:12px;">
+            <div>
+                <div class="wh-summary-row"><span>Tujuan</span><strong>Gudang</strong></div>
+                <div class="wh-summary-row"><span>Jumlah Varian</span><strong id="rcpSumItems">0 varian</strong></div>
+                <div class="wh-summary-row"><span>Total Masuk</span><strong id="rcpSumQty" style="color:var(--success);">0 pcs</strong></div>
+            </div>
+            <div style="font-size:0.77rem; line-height:1.5; color:var(--gray-500); background:var(--gray-50); border-radius:6px; padding:10px 12px;">
+                Stok langsung tersedia di <strong>E-Commerce</strong>. Untuk dijual di Kasir, lakukan transfer dari Gudang ke Rak Toko.
+            </div>
+            <button type="submit" class="btn btn-primary" style="width:100%; justify-content:center; gap:6px;">
+                <i data-lucide="save" style="width:15px;height:15px;"></i> Simpan Barang Masuk
+            </button>
+            <a href="?tab=stocks" class="btn btn-outline btn-sm" style="width:100%; justify-content:center;">Kembali ke Saldo Stok</a>
+        </div>
+    </aside>
+</form>
+
+<?php elseif ($activeTab === 'adjust'): ?>
+<!-- ========== TAB 4: OPNAME / PENYESUAIAN ========== -->
+<form method="POST" class="wh-split">
+    <input type="hidden" name="action" value="adjust">
+    <input type="hidden" name="return_tab" value="adjust">
+    <input type="hidden" name="idempotency_key" value="<?= htmlspecialchars($formIdemKeyAdjust) ?>">
+
+    <div class="card">
+        <div class="card-header">
+            <div>
+                <h3 class="card-title" style="margin:0;">Opname &amp; Penyesuaian</h3>
+                <div class="text-xs text-muted" style="margin-top:2px;">Sesuaikan jumlah fisik stok di Gudang, Rak Toko, atau barang rusak.</div>
+            </div>
+        </div>
+        <div class="card-body" style="display:flex; flex-direction:column; gap:16px;">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label">Lokasi <span class="required">*</span></label>
+                    <select name="location" id="adjLocation" class="form-control" onchange="updateAdjustPreview()">
+                        <option value="WAREHOUSE">Gudang</option>
+                        <option value="STORE_SHELF">Rak Toko</option>
+                        <option value="DAMAGED">Rusak / Retur</option>
+                    </select>
+                </div>
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label">Jenis Penyesuaian</label>
+                    <select name="movement_type" class="form-control">
+                        <option value="ADJUSTMENT">Opname / Koreksi Stok</option>
+                        <option value="RETURN">Retur Barang</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-group" style="margin:0;">
+                <label class="form-label">Produk / Varian <span class="required">*</span></label>
+                <select name="variation_id" id="adjVarId" class="form-control" required onchange="updateAdjustPreview()">
+                    <option value="">-- Pilih Produk / Varian --</option>
+                    <?php foreach ($allVars as $v): ?>
+                        <option value="<?= $v['variation_id'] ?>">
+                            [<?= htmlspecialchars($v['variation_sku']) ?>] <?= htmlspecialchars($v['display_name']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label">Jumlah Fisik Baru <span class="required">*</span></label>
+                    <input type="number" name="physical_qty" id="adjPhysQty" class="form-control" min="0" required oninput="updateAdjustPreview()" placeholder="0" style="font-weight:700;">
+                </div>
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label">Kode Referensi</label>
+                    <input type="text" name="reference_code" class="form-control" placeholder="Otomatis jika dikosongkan">
+                </div>
+            </div>
+
+            <div class="form-group" style="margin:0;">
+                <label class="form-label">Alasan Penyesuaian</label>
+                <textarea name="notes" class="form-control" rows="2" placeholder="Contoh: Selisih hitung fisik atau kemasan rusak"></textarea>
+            </div>
+        </div>
+    </div>
+
+    <aside class="card wh-summary-card">
+        <div class="card-header">
+            <h3 class="card-title" style="margin:0;">Perbandingan Stok</h3>
+        </div>
+        <div class="card-body" style="display:flex; flex-direction:column; gap:12px;">
+            <div>
+                <div class="wh-summary-row"><span>Stok Sistem</span><strong id="adjSysVal">—</strong></div>
+                <div class="wh-summary-row"><span>Reservasi E-Com</span><strong id="adjResVal" style="color:#b45309;">—</strong></div>
+                <div class="wh-summary-row"><span>Stok Fisik Baru</span><strong id="adjNewVal">—</strong></div>
+                <div class="wh-summary-row"><span>Selisih</span><strong id="adjDiffVal" style="font-size:1rem;">—</strong></div>
+            </div>
+            <div style="font-size:0.77rem; line-height:1.5; color:var(--gray-500); background:var(--gray-50); border-radius:6px; padding:10px 12px;">
+                Selisih otomatis tercatat dalam riwayat <strong>Mutasi</strong> lengkap dengan nama operator dan waktu perubahan.
+            </div>
+            <button type="submit" class="btn btn-primary" style="width:100%; justify-content:center; gap:6px;">
+                <i data-lucide="save" style="width:15px;height:15px;"></i> Simpan Penyesuaian
+            </button>
+            <a href="?tab=stocks" class="btn btn-outline btn-sm" style="width:100%; justify-content:center;">Kembali ke Saldo Stok</a>
+        </div>
+    </aside>
+</form>
+
+<?php else: ?>
+<!-- ========== TAB 5: RIWAYAT MUTASI ========== -->
+<div class="toolbar">
+    <form method="GET" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; width:100%;">
+        <input type="hidden" name="tab" value="movements">
+        <select name="mv_var_id" class="form-control" style="max-width:260px; flex:1; min-width:170px;">
+            <option value="0">Semua Produk</option>
+            <?php foreach ($allVars as $v): ?>
+                <option value="<?= $v['variation_id'] ?>" <?= $mvVarId === $v['variation_id'] ? 'selected' : '' ?>>
+                    <?= htmlspecialchars($v['display_name']) ?>
+                </option>
+            <?php endforeach; ?>
+        </select>
+        <select name="mv_location" class="form-control" style="width:150px;">
+            <option value="">Semua Lokasi</option>
+            <option value="WAREHOUSE" <?= $mvLocation === 'WAREHOUSE' ? 'selected' : '' ?>>Gudang</option>
+            <option value="STORE_SHELF" <?= $mvLocation === 'STORE_SHELF' ? 'selected' : '' ?>>Rak Toko</option>
+            <option value="DAMAGED" <?= $mvLocation === 'DAMAGED' ? 'selected' : '' ?>>Rusak / Retur</option>
+        </select>
+        <select name="mv_type" class="form-control" style="width:180px;">
+            <option value="">Semua Jenis</option>
+            <?php foreach ($movementLabels as $code => $meta): ?>
+                <option value="<?= $code ?>" <?= $mvType === $code ? 'selected' : '' ?>><?= $meta['label'] ?></option>
+            <?php endforeach; ?>
+        </select>
+        <button type="submit" class="btn btn-primary" style="gap:5px;">
+            <i data-lucide="filter" style="width:14px;height:14px;"></i> Filter
+        </button>
+        <?php if ($mvVarId || $mvLocation || $mvType): ?>
+            <a href="?tab=movements" class="btn btn-ghost">✕ Reset</a>
+        <?php endif; ?>
+    </form>
+</div>
+
+<div class="card">
+    <div class="table-responsive">
+        <?php if (empty($movements)): ?>
+        <div style="padding:56px 20px; text-align:center; color:var(--gray-400);">
+            <i data-lucide="history" style="width:36px;height:36px;margin-bottom:10px;opacity:0.5;"></i>
+            <div style="font-weight:600; color:var(--gray-700); margin-bottom:4px;">Belum ada riwayat mutasi</div>
+            <div style="font-size:0.84rem;">Pergerakan barang masuk, transfer, penjualan, dan opname tercatat otomatis di sini.</div>
+        </div>
+        <?php else: ?>
+        <table class="table wh-table-compact" style="margin:0;">
+            <thead>
+                <tr>
+                    <th>Waktu</th>
+                    <th>Jenis</th>
+                    <th>Produk</th>
+                    <th style="text-align:center;">Qty</th>
+                    <th>Pergerakan</th>
+                    <th>Ref &amp; Catatan</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($movements as $m):
+                    $meta = $movementLabels[$m['movement_type']] ?? ['label' => $m['movement_type'], 'bg' => '#f1f5f9', 'color' => '#334155', 'icon' => 'activity'];
+                    $srcTxt = $m['source_name'] ? ($m['source_name'] . ($m['before_source_qty'] !== null ? " ({$m['before_source_qty']}→{$m['after_source_qty']})" : '')) : 'Eksternal';
+                    $dstTxt = $m['dest_name'] ? ($m['dest_name'] . ($m['before_dest_qty'] !== null ? " ({$m['before_dest_qty']}→{$m['after_dest_qty']})" : '')) : 'Keluar';
+                ?>
+                    <tr>
+                        <td style="white-space:nowrap; font-size:0.79rem; color:var(--gray-500);"><?= formatTanggal($m['created_at'], true) ?></td>
+                        <td style="white-space:nowrap;">
+                            <span class="badge" style="background:<?= $meta['bg'] ?>; color:<?= $meta['color'] ?>; display:inline-flex; align-items:center; gap:5px;">
+                                <i data-lucide="<?= $meta['icon'] ?>" style="width:12px;height:12px;"></i>
+                                <?= $meta['label'] ?>
+                            </span>
+                        </td>
+                        <td>
+                            <div style="font-weight:700; color:var(--gray-900);"><?= htmlspecialchars($m['product_name']) ?></div>
+                            <div class="text-xs text-muted"><?= htmlspecialchars($m['variation_name'] ?: $m['variation_sku']) ?></div>
+                        </td>
+                        <td style="text-align:center; font-weight:800; font-variant-numeric:tabular-nums;"><?= (int)$m['quantity'] ?></td>
+                        <td style="font-size:0.79rem; white-space:nowrap;">
+                            <span style="color:var(--gray-600);"><?= htmlspecialchars($srcTxt) ?></span>
+                            <span style="color:var(--primary-600); font-weight:700; margin:0 5px;">→</span>
+                            <span style="color:var(--gray-900); font-weight:600;"><?= htmlspecialchars($dstTxt) ?></span>
+                        </td>
+                        <td style="font-size:0.79rem;">
+                            <div>
+                                <span class="wh-sku-code"><?= htmlspecialchars($m['reference_code'] ?: '-') ?></span>
+                                <?php if (!empty($m['notes'])): ?>
+                                    <span style="color:var(--gray-700); margin-left:4px;"><?= htmlspecialchars($m['notes']) ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <div class="text-xs text-muted" style="margin-top:2px;">oleh <?= htmlspecialchars($m['actor_name'] ?: 'Sistem') ?></div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+        <?php endif; ?>
+    </div>
+    <div class="card-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div class="text-sm text-muted">Menampilkan maks. 200 mutasi terbaru</div>
+        <div class="text-xs text-muted">Log bersifat permanen untuk kebutuhan audit</div>
+    </div>
+</div>
+<?php endif; ?>
+
+<script>
+const whVariants = <?= in_array($activeTab, ['transfer', 'receipt', 'adjust'], true) ? json_encode($allVars) : '[]' ?>;
+const preselectVarId = <?= (int)($_GET['var_id'] ?? 0) ?>;
+
+function escH(s) {
+    return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function getVarById(id) {
+    return whVariants.find(v => Number(v.variation_id) === Number(id)) || null;
+}
+
+function buildVarOptions(selectedId = 0) {
+    return '<option value="">-- Pilih Produk / Varian --</option>' + whVariants.map(v => {
+        const sel = Number(v.variation_id) === Number(selectedId) ? ' selected' : '';
+        return `<option value="${v.variation_id}"${sel}>[${escH(v.variation_sku)}] ${escH(v.display_name)} (G:${v.warehouse_qty} · R:${v.shelf_qty})</option>`;
+    }).join('');
+}
+
+// === DIRECTION TOGGLE ===
+function setTransferDirection(dir) {
+    const inp = document.getElementById('transferDirection');
+    if (inp) inp.value = dir;
+    document.querySelectorAll('.wh-dir-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-dir') === dir);
+    });
+    updateTransferPreviews();
+}
+
+// === TRANSFER ROWS ===
+function addTransferRow(selectedId = 0) {
+    const container = document.getElementById('transferRows');
+    if (!container) return;
+    const row = document.createElement('div');
+    row.className = 'wh-row-item wh-transfer-row';
+    row.innerHTML = `
+        <div class="wh-row-main">
+            <select name="variation_id[]" class="form-control trf-var" style="flex:1; min-width:210px; border-radius:9px; font-size:0.84rem;" required onchange="updateTransferPreviews()">
+                ${buildVarOptions(selectedId)}
+            </select>
+            <input type="number" name="qty[]" class="form-control trf-qty" style="width:92px; font-weight:700; text-align:center; border-radius:9px;" min="1" value="1" required oninput="updateTransferPreviews()" placeholder="Qty">
+            <button type="button" class="wh-icon-del" onclick="removeTransferRow(this)" title="Hapus baris">&times;</button>
+        </div>
+        <div class="trf-preview" style="display:none;"></div>
+    `;
+    container.appendChild(row);
+    updateTransferPreviews();
+}
+
+function removeTransferRow(btn) {
+    const rows = document.querySelectorAll('.wh-transfer-row');
+    if (rows.length <= 1) return;
+    btn.closest('.wh-transfer-row').remove();
+    updateTransferPreviews();
+}
+
+function updateTransferPreviews() {
+    const dirEl = document.getElementById('transferDirection');
+    if (!dirEl) return;
+    const toShelf  = dirEl.value === 'TO_SHELF';
+    const srcName  = toShelf ? 'Gudang' : 'Rak Toko';
+    const dstName  = toShelf ? 'Rak Toko' : 'Gudang';
+
+    let validItems = 0;
+    let totalQty   = 0;
+    let hasInvalid = false;
+
+    document.querySelectorAll('.wh-transfer-row').forEach(row => {
+        const vid = row.querySelector('.trf-var').value;
+        const qty = Math.max(0, parseInt(row.querySelector('.trf-qty').value || '0', 10));
+        const box = row.querySelector('.trf-preview');
+        const v = getVarById(vid);
+        if (!v) {
+            box.style.display = 'none';
+            box.innerHTML = '';
+            return;
+        }
+        const srcBefore = toShelf ? v.warehouse_qty : v.shelf_qty;
+        const srcRes    = toShelf ? v.warehouse_reserved : v.shelf_reserved;
+        const srcAvail  = Math.max(0, srcBefore - srcRes);
+        const dstBefore = toShelf ? v.shelf_qty : v.warehouse_qty;
+        const srcAfter  = srcBefore - qty;
+        const dstAfter  = dstBefore + qty;
+        const invalid   = qty > srcAvail;
+
+        if (qty > 0) {
+            validItems++;
+            totalQty += qty;
+        }
+        if (invalid) hasInvalid = true;
+
+        box.style.display = 'block';
+        box.innerHTML = `
+            <div class="wh-row-preview">
+                <span>${srcName}: <strong>${srcBefore}</strong> → <strong style="color:${invalid ? '#b91c1c' : '#1d4ed8'};">${srcAfter}</strong></span>
+                <span class="sep">|</span>
+                <span>${dstName}: <strong>${dstBefore}</strong> → <strong style="color:#15803d;">${dstAfter}</strong></span>
+                ${srcRes > 0 ? `<span class="sep">|</span><span style="color:#b45309;">Reservasi: ${srcRes}</span>` : ''}
+            </div>
+            ${invalid ? `<div class="wh-row-err" style="margin-top:5px;">Melebihi stok tersedia (${srcAvail} pcs) di ${srcName}.</div>` : ''}
+        `;
+    });
+
+    const sumDir   = document.getElementById('trfSumDir');
+    const sumItems = document.getElementById('trfSumItems');
+    const sumQty   = document.getElementById('trfSumQty');
+    const subBtn   = document.getElementById('trfSubmitBtn');
+    if (sumDir)   sumDir.textContent   = toShelf ? 'Gudang → Rak' : 'Rak → Gudang';
+    if (sumItems) sumItems.textContent = validItems + ' varian';
+    if (sumQty)   sumQty.textContent   = totalQty.toLocaleString('id-ID') + ' pcs';
+    if (subBtn)   subBtn.disabled      = hasInvalid;
+}
+
+// === RECEIPT ROWS ===
+function addReceiptRow() {
+    const container = document.getElementById('receiptRows');
+    if (!container) return;
+    const row = document.createElement('div');
+    row.className = 'wh-row-item wh-receipt-row';
+    row.innerHTML = `
+        <div class="wh-row-main">
+            <select name="variation_id[]" class="form-control rcp-var" style="flex:1; min-width:210px; border-radius:9px; font-size:0.84rem;" required onchange="updateReceiptSummary()">
+                ${buildVarOptions(0)}
+            </select>
+            <input type="number" name="qty[]" class="form-control rcp-qty" style="width:92px; font-weight:700; text-align:center; border-radius:9px;" min="1" value="1" required oninput="updateReceiptSummary()" placeholder="Qty">
+            <button type="button" class="wh-icon-del" onclick="removeReceiptRow(this)" title="Hapus baris">&times;</button>
+        </div>
+    `;
+    container.appendChild(row);
+    updateReceiptSummary();
+}
+
+function removeReceiptRow(btn) {
+    const rows = document.querySelectorAll('.wh-receipt-row');
+    if (rows.length <= 1) return;
+    btn.closest('.wh-receipt-row').remove();
+    updateReceiptSummary();
+}
+
+function updateReceiptSummary() {
+    let validItems = 0;
+    let totalQty   = 0;
+    document.querySelectorAll('.wh-receipt-row').forEach(row => {
+        const vid = row.querySelector('.rcp-var')?.value;
+        const qty = Math.max(0, parseInt(row.querySelector('.rcp-qty')?.value || '0', 10));
+        if (vid && qty > 0) {
+            validItems++;
+            totalQty += qty;
+        }
+    });
+    const sumItems = document.getElementById('rcpSumItems');
+    const sumQty   = document.getElementById('rcpSumQty');
+    if (sumItems) sumItems.textContent = validItems + ' varian';
+    if (sumQty)   sumQty.textContent   = totalQty.toLocaleString('id-ID') + ' pcs';
+}
+
+// === ADJUST PREVIEW ===
+function updateAdjustPreview() {
+    const sysEl  = document.getElementById('adjSysVal');
+    const resEl  = document.getElementById('adjResVal');
+    const newEl  = document.getElementById('adjNewVal');
+    const diffEl = document.getElementById('adjDiffVal');
+    if (!sysEl) return;
+
+    const vid = document.getElementById('adjVarId')?.value;
+    const loc = document.getElementById('adjLocation')?.value;
+    const physRaw = document.getElementById('adjPhysQty')?.value;
+    const v = getVarById(vid);
+    if (!v) {
+        sysEl.textContent  = '—';
+        resEl.textContent  = '—';
+        newEl.textContent  = '—';
+        diffEl.textContent = '—';
+        diffEl.style.color = '';
+        return;
+    }
+    const cur  = loc === 'WAREHOUSE' ? v.warehouse_qty : (loc === 'DAMAGED' ? v.damaged_qty : v.shelf_qty);
+    const res  = loc === 'WAREHOUSE' ? v.warehouse_reserved : (loc === 'STORE_SHELF' ? v.shelf_reserved : 0);
+    const phys = physRaw !== '' ? parseInt(physRaw, 10) : cur;
+    const diff = phys - cur;
+    sysEl.textContent  = cur + ' pcs';
+    resEl.textContent  = res + ' pcs';
+    newEl.textContent  = phys + ' pcs';
+    diffEl.textContent = (diff >= 0 ? '+' : '') + diff + ' pcs';
+    diffEl.style.color = diff < 0 ? '#b91c1c' : (diff > 0 ? '#15803d' : '#334155');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    if (document.getElementById('transferRows')) addTransferRow(preselectVarId);
+    if (document.getElementById('receiptRows'))  addReceiptRow();
+    if (window.lucide) lucide.createIcons();
+});
+</script>
+
+<?php include INCLUDES_PATH . '/footer.php'; ?>

@@ -113,4 +113,5 @@ define('ROLE_PELANGGAN', 4);
 // =============================================
 require_once CONFIG_PATH . '/database.php';
 require_once INCLUDES_PATH . '/helpers.php';
+require_once INCLUDES_PATH . '/warehouse.php';
 require_once INCLUDES_PATH . '/auth.php';

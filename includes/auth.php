@@ -199,6 +199,8 @@ function hasRole($roles) {
         $permission = 'menu_surat_jalan';
     } elseif ($currentPage === 'stock_opname.php' || $currentPage === 'print_opname.php') {
         $permission = 'menu_opname';
+    } elseif ($currentPage === 'warehouse.php') {
+        $permission = 'menu_gudang';
     } elseif ($currentPage === 'import.php') {
         $type = $_GET['type'] ?? $_POST['type'] ?? '';
         switch ($type) {

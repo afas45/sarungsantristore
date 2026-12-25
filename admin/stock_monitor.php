@@ -42,7 +42,12 @@ if (isset($_GET['export'])) {
     header('Content-Disposition: attachment; filename=monitor_stok_' . date('Ymd_His') . '.xls');
     
     echo '<table border="1">';
-    echo '<tr><th style="background:#f8f9fa;">Produk</th><th style="background:#f8f9fa;">Varian</th><th style="background:#f8f9fa;">SKU Varian</th><th style="background:#f8f9fa;">Stok Masuk</th><th style="background:#f8f9fa;">Stok Laku</th><th style="background:#f8f9fa;">Sisa Stok</th></tr>';
+    echo '<tr><th style="background:#f8f9fa;">Produk</th><th style="background:#f8f9fa;">Varian</th><th style="background:#f8f9fa;">SKU Varian</th><th style="background:#f8f9fa;">Stok Gudang</th><th style="background:#f8f9fa;">Stok Rak</th><th style="background:#f8f9fa;">Stok Laku</th><th style="background:#f8f9fa;">Sisa Stok</th></tr>';
+
+    ensureWarehouseSchema($db);
+    $exLocMap = getLocationMap($db);
+    $exWhId   = (int)($exLocMap['WAREHOUSE'] ?? 0);
+    $exShId   = (int)($exLocMap['STORE_SHELF'] ?? 0);
 
     $wE = "WHERE 1=1";
     $pE = [];
@@ -52,18 +57,22 @@ if (isset($_GET['export'])) {
         $pE[] = "%$fSearch%"; $pE[] = "%$fSearch%"; $pE[] = "%$fSearch%";
     }
     if ($fStockStatus === 'in_stock') {
-        $wE .= " AND pv.stock_qty > 0";
+        $wE .= " AND (COALESCE(ib_s.quantity, 0) + COALESCE(ib_w.quantity, 0)) > 0";
     } elseif ($fStockStatus === 'out_of_stock') {
-        $wE .= " AND pv.stock_qty <= 0";
+        $wE .= " AND (COALESCE(ib_s.quantity, 0) + COALESCE(ib_w.quantity, 0)) <= 0";
     }
 
     $rows = $db->prepare("
         SELECT p.name as product_name,
-               pv.variation_name, pv.sku, pv.stock_qty,
-               COALESCE(SUM(CASE WHEN sl.change_type IN ('restok','opname') AND sl.qty_change > 0 THEN sl.qty_change ELSE 0 END),0) as stok_masuk,
+               pv.variation_name, pv.sku,
+               COALESCE(ib_w.quantity, 0) as warehouse_qty,
+               COALESCE(ib_s.quantity, 0) as shelf_qty,
+               (COALESCE(ib_w.quantity, 0) + COALESCE(ib_s.quantity, 0)) as sisa_stok,
                COALESCE(SUM(CASE WHEN sl.change_type = 'penjualan' THEN ABS(sl.qty_change) ELSE 0 END),0) as stok_laku
         FROM product_variations pv
         JOIN products p ON pv.product_id = p.id
+        LEFT JOIN inventory_balances ib_s ON ib_s.product_variation_id = pv.id AND ib_s.location_id = $exShId
+        LEFT JOIN inventory_balances ib_w ON ib_w.product_variation_id = pv.id AND ib_w.location_id = $exWhId
         LEFT JOIN stock_logs sl ON sl.product_variation_id = pv.id
         $wE
         GROUP BY pv.id
@@ -75,9 +84,10 @@ if (isset($_GET['export'])) {
         echo '<td>' . htmlspecialchars($r['product_name']) . '</td>';
         echo '<td>' . htmlspecialchars($r['variation_name']) . '</td>';
         echo '<td>' . htmlspecialchars($r['sku']) . '</td>';
-        echo '<td>' . $r['stok_masuk'] . '</td>';
-        echo '<td>' . $r['stok_laku'] . '</td>';
-        echo '<td>' . $r['stock_qty'] . '</td>';
+        echo '<td>' . (int)$r['warehouse_qty'] . '</td>';
+        echo '<td>' . (int)$r['shelf_qty'] . '</td>';
+        echo '<td>' . (int)$r['stok_laku'] . '</td>';
+        echo '<td>' . (int)$r['sisa_stok'] . '</td>';
         echo '</tr>';
     }
     echo '</table>';
@@ -337,22 +347,36 @@ $offset     = $pagination['offset'];
 $orderBy = "ORDER BY p.name ASC, pv.variation_name ASC";
 if ($fSort === 'varian') {
     $orderBy = "ORDER BY pv.variation_name $fDir, p.name ASC";
+} elseif ($fSort === 'stok_gudang') {
+    $orderBy = "ORDER BY warehouse_qty $fDir, p.name ASC, pv.variation_name ASC";
+} elseif ($fSort === 'stok_rak') {
+    $orderBy = "ORDER BY shelf_qty $fDir, p.name ASC, pv.variation_name ASC";
 } elseif ($fSort === 'stok_masuk') {
     $orderBy = "ORDER BY stok_masuk $fDir, p.name ASC, pv.variation_name ASC";
 } elseif ($fSort === 'stok_laku') {
     $orderBy = "ORDER BY stok_laku $fDir, p.name ASC, pv.variation_name ASC";
 } elseif ($fSort === 'sisa_stok') {
-    $orderBy = "ORDER BY pv.stock_qty $fDir, p.name ASC, pv.variation_name ASC";
+    $orderBy = "ORDER BY (COALESCE(ib_s.quantity, 0) + COALESCE(ib_w.quantity, 0)) $fDir, p.name ASC, pv.variation_name ASC";
 }
+
+ensureWarehouseSchema($db);
+$smLocMap = getLocationMap($db);
+$smWhId   = (int)($smLocMap['WAREHOUSE'] ?? 0);
+$smShId   = (int)($smLocMap['STORE_SHELF'] ?? 0);
 
 $stmt = $db->prepare("
     SELECT pv.id as var_id, pv.sku as var_sku, pv.variation_name, pv.stock_qty, pv.image as var_image,
            p.id as product_id, p.name as product_name, p.image as product_image,
+           COALESCE(ib_s.quantity, 0) as shelf_qty,
+           COALESCE(ib_w.quantity, 0) as warehouse_qty,
+           COALESCE(ib_s.reserved_ecommerce_qty, 0) + COALESCE(ib_w.reserved_ecommerce_qty, 0) as reserved_qty,
            COALESCE(SUM(CASE WHEN sl.change_type = 'restok' THEN sl.qty_change WHEN sl.change_type = 'opname' AND sl.qty_change > 0 THEN sl.qty_change ELSE 0 END), 0) as stok_masuk,
            COALESCE(SUM(CASE WHEN sl.change_type = 'penjualan' THEN ABS(sl.qty_change) ELSE 0 END), 0) as stok_laku,
            MAX(sl.created_at) as last_activity
     FROM product_variations pv
     JOIN products p ON pv.product_id = p.id
+    LEFT JOIN inventory_balances ib_s ON ib_s.product_variation_id = pv.id AND ib_s.location_id = $smShId
+    LEFT JOIN inventory_balances ib_w ON ib_w.product_variation_id = pv.id AND ib_w.location_id = $smWhId
     LEFT JOIN stock_logs sl ON sl.product_variation_id = pv.id
     $where
     GROUP BY pv.id
@@ -399,8 +423,10 @@ include INCLUDES_PATH . '/header.php';
 
 <style>
 /* Stock badges */
-.stock-in  { background: #f0fdf4; color: #15803d; font-weight:700; padding:2px 8px; border-radius:6px; font-size:0.82rem; }
-.stock-out { background: #fef2f2; color: #dc2626; font-weight:700; padding:2px 8px; border-radius:6px; font-size:0.82rem; }
+.stock-in    { background: #f0fdf4; color: #15803d; font-weight:700; padding:2px 8px; border-radius:6px; font-size:0.82rem; }
+.stock-wh    { background: #eff6ff; color: #1d4ed8; font-weight:700; padding:2px 8px; border-radius:6px; font-size:0.82rem; }
+.stock-shelf { background: #f0fdf4; color: #15803d; font-weight:700; padding:2px 8px; border-radius:6px; font-size:0.82rem; }
+.stock-out   { background: #fef2f2; color: #dc2626; font-weight:700; padding:2px 8px; border-radius:6px; font-size:0.82rem; }
 .stock-rem { font-weight:700; font-size:0.9rem; }
 .stock-low  { color: var(--danger); }
 .stock-mid  { color: var(--warning); }
@@ -627,8 +653,13 @@ include INCLUDES_PATH . '/header.php';
                         </a>
                     </th>
                     <th style="width:1%; white-space:nowrap; text-align:center;">
-                        <a href="<?= htmlspecialchars($buildSortUrl('stok_masuk')) ?>" style="color:inherit; text-decoration:none; display:flex; align-items:center; justify-content:center;">
-                            Stok Masuk <?= $sortIcon('stok_masuk') ?>
+                        <a href="<?= htmlspecialchars($buildSortUrl('stok_gudang')) ?>" style="color:inherit; text-decoration:none; display:flex; align-items:center; justify-content:center;">
+                            Stok Gudang <?= $sortIcon('stok_gudang') ?>
+                        </a>
+                    </th>
+                    <th style="width:1%; white-space:nowrap; text-align:center;">
+                        <a href="<?= htmlspecialchars($buildSortUrl('stok_rak')) ?>" style="color:inherit; text-decoration:none; display:flex; align-items:center; justify-content:center;">
+                            Stok Rak <?= $sortIcon('stok_rak') ?>
                         </a>
                     </th>
                     <th style="width:1%; white-space:nowrap; text-align:center;">
@@ -646,7 +677,11 @@ include INCLUDES_PATH . '/header.php';
             </thead>
             <tbody>
                 <?php foreach ($variantRows as $vr): 
-                    $sisaStock = (int)$vr['stock_qty'];
+                    $shQ       = (int)($vr['shelf_qty'] ?? 0);
+                    $whQ       = (int)($vr['warehouse_qty'] ?? 0);
+                    $totQ      = $shQ + $whQ;
+                    $sisaStock = $totQ;
+                    $sisaClass = $totQ > 10 ? 'stock-ok' : ($totQ > 3 ? 'stock-mid' : 'stock-low');
                     $logCount  = count($recentLogs[$vr['var_id']] ?? []);
                 ?>
                 <tr id="varRow<?= $vr['var_id'] ?>">
@@ -675,20 +710,16 @@ include INCLUDES_PATH . '/header.php';
                         <div style="font-weight:600; color:var(--gray-700);"><?= htmlspecialchars($vr['variation_name'] ?: 'Random') ?></div>
                     </td>
                     <td style="text-align:center; white-space:nowrap;">
-                        <span class="stock-in"><?= number_format($vr['stok_masuk']) ?> pcs</span>
+                        <span class="stock-wh"><?= number_format($whQ) ?> pcs</span>
+                    </td>
+                    <td style="text-align:center; white-space:nowrap;">
+                        <span class="stock-shelf"><?= number_format($shQ) ?> pcs</span>
                     </td>
                     <td style="text-align:center; white-space:nowrap;">
                         <span class="stock-out"><?= number_format($vr['stok_laku']) ?> pcs</span>
                     </td>
                     <td style="text-align:center; white-space:nowrap;">
-                        <?php 
-                        if ($sisaStock > 3) {
-                            $sisaClass = 'stock-mid';
-                        } else {
-                            $sisaClass = 'stock-low';
-                        }
-                        ?>
-                        <span class="stock-rem <?= $sisaClass ?>"><?= number_format($sisaStock) ?> pcs</span>
+                        <span class="stock-rem <?= $sisaClass ?>"><?= number_format($totQ) ?> pcs</span>
                     </td>
                     <td style="text-align:center; white-space:nowrap;">
                         <div class="d-flex gap-4 items-center" style="justify-content:center;">

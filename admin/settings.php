@@ -215,6 +215,7 @@ $allAvailablePermissions = [
     'menu_pesanan_online' => 'Pesanan Online',
     'menu_pelanggan' => 'Pelanggan',
     'menu_supplier' => 'Supplier',
+    'menu_gudang' => 'Gudang (Multi-Lokasi & Transfer)',
     'menu_pembelian' => 'Pembelian (PO)',
     'menu_surat_jalan' => 'Surat Jalan',
     'menu_opname' => 'Opname Produk',

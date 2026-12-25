@@ -69,6 +69,217 @@ try {
 } catch (PDOException $e) { /* Table might already exist */ }
 
 // =============================================
+// AJAX: IMPORT MASSAL FOTO VARIAN (Nama file = SKU)
+// =============================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajax_import_photo') {
+    header('Content-Type: application/json; charset=utf-8');
+
+    $autoCreate = !empty($_POST['auto_create']) && $_POST['auto_create'] !== '0';
+    $overwrite  = !empty($_POST['overwrite']) && $_POST['overwrite'] !== '0';
+    $defaultQty = max(0, (int)($_POST['default_stock'] ?? 0));
+    $customName = sanitize($_POST['variation_name'] ?? '');
+    $customSlot = isset($_POST['img_slot']) ? (int)$_POST['img_slot'] : 0;
+    $customSku  = trim(sanitize($_POST['sku'] ?? ''));
+
+    if (empty($_FILES['photo']['name']) || ($_FILES['photo']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        echo json_encode(['success' => false, 'status' => 'error', 'message' => 'File foto gagal diunggah atau tidak valid.']);
+        exit;
+    }
+
+    $origName = (string)$_FILES['photo']['name'];
+    $baseName = trim((string)pathinfo($origName, PATHINFO_FILENAME));
+    if ($baseName === '') {
+        echo json_encode(['success' => false, 'status' => 'error', 'message' => 'Nama file tidak valid untuk acuan SKU.']);
+        exit;
+    }
+
+    // Helper: gabungkan SKU induk + nama foto (contoh: ABG + 1 => ABG-1)
+    $parentSku = trim((string)($product['sku'] ?? ''));
+    $buildSkuWithParent = static function (string $rawName) use ($parentSku): string {
+        $rawName = trim($rawName);
+        if ($rawName === '' || $parentSku === '') return $rawName;
+        $pLen = strlen($parentSku);
+        if (strcasecmp($rawName, $parentSku) === 0) return $rawName;
+        if (strncasecmp($rawName, $parentSku, $pLen) === 0) {
+            $nextChar = substr($rawName, $pLen, 1);
+            if ($nextChar === '-' || $nextChar === '_') return $rawName;
+        }
+        return $parentSku . '-' . $rawName;
+    };
+
+    $findSkuInDb = static function (string $candidate, bool $sameProductOnly = false) use ($db, $productId): ?array {
+        if ($sameProductOnly) {
+            $st = $db->prepare("SELECT id, product_id, sku FROM product_variations WHERE product_id = ? AND LOWER(TRIM(sku)) = LOWER(TRIM(?)) LIMIT 1");
+            $st->execute([$productId, $candidate]);
+        } else {
+            $st = $db->prepare("SELECT id, product_id, sku FROM product_variations WHERE LOWER(TRIM(sku)) = LOWER(TRIM(?)) LIMIT 1");
+            $st->execute([$candidate]);
+        }
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    };
+
+    // Parse SKU dan slot foto (1/2/3)
+    $sku  = $customSku !== '' ? $customSku : $buildSkuWithParent($baseName);
+    $slot = ($customSlot >= 1 && $customSlot <= 3) ? $customSlot : 1;
+
+    // Jika SKU belum ditentukan secara manual:
+    // 1) cek kecocokan langsung (SKU induk-nama file, lalu nama file asli di produk ini saja utk kompatibilitas SKU lama)
+    // 2) cek suffix slot _2 / -2 / _3 / -3
+    // 3) cek suffix _1 / -1 bila SKU dasarnya ada
+    if ($customSku === '') {
+        $prefixedName = $buildSkuWithParent($baseName);
+        $exactMatch = $findSkuInDb($prefixedName);
+        if (!$exactMatch && strcasecmp($prefixedName, $baseName) !== 0) {
+            $exactMatch = $findSkuInDb($baseName, true);
+        }
+
+        if ($exactMatch) {
+            $sku  = $exactMatch['sku'];
+            $slot = ($customSlot >= 1 && $customSlot <= 3) ? $customSlot : 1;
+        } elseif (preg_match('/^(.+)[-_]([23])$/', $baseName, $m)) {
+            $subBase = trim($m[1]);
+            $subPrefixed = $buildSkuWithParent($subBase);
+            $subMatch = $findSkuInDb($subPrefixed) ?: (strcasecmp($subPrefixed, $subBase) !== 0 ? $findSkuInDb($subBase, true) : null);
+            $sku  = $subMatch ? $subMatch['sku'] : $subPrefixed;
+            $slot = (int)$m[2];
+        } elseif (preg_match('/^(.+)[-_](1)$/', $baseName, $m)) {
+            $subBase = trim($m[1]);
+            $subPrefixed = $buildSkuWithParent($subBase);
+            $subMatch = $findSkuInDb($subPrefixed) ?: (strcasecmp($subPrefixed, $subBase) !== 0 ? $findSkuInDb($subBase, true) : null);
+            if ($subMatch) {
+                $sku  = $subMatch['sku'];
+                $slot = 1;
+            }
+        }
+    }
+
+    // Cari variasi di database berdasarkan SKU (case-insensitive)
+    $stmtVar = $db->prepare("SELECT id, product_id, sku, variation_name, image, image2, image3 FROM product_variations WHERE LOWER(TRIM(sku)) = LOWER(TRIM(?)) LIMIT 1");
+    $stmtVar->execute([$sku]);
+    $existingVar = $stmtVar->fetch(PDO::FETCH_ASSOC);
+
+    if ($existingVar && (int)$existingVar['product_id'] !== $productId) {
+        echo json_encode([
+            'success' => false,
+            'status'  => 'conflict',
+            'sku'     => $sku,
+            'slot'    => $slot,
+            'message' => "SKU \"{$sku}\" sudah terdaftar pada produk lain.",
+        ]);
+        exit;
+    }
+
+    $slotCol = $slot === 1 ? 'image' : ('image' . $slot);
+
+    // Jika varian sudah ada & slot sudah terisi & tidak overwrite -> skip
+    if ($existingVar && !empty($existingVar[$slotCol]) && !$overwrite) {
+        echo json_encode([
+            'success' => true,
+            'status'  => 'skipped',
+            'sku'     => $existingVar['sku'],
+            'slot'    => $slot,
+            'message' => "Dilewati (foto slot {$slot} sudah terisi).",
+        ]);
+        exit;
+    }
+
+    // Jika varian belum ada dan auto-create dimatikan -> skip
+    if (!$existingVar && !$autoCreate) {
+        echo json_encode([
+            'success' => false,
+            'status'  => 'skipped',
+            'sku'     => $sku,
+            'slot'    => $slot,
+            'message' => "SKU \"{$sku}\" belum terdaftar (auto-buat dimatikan).",
+        ]);
+        exit;
+    }
+
+    // Upload & optimasi gambar ke uploads/variants/
+    $upload = uploadImage($_FILES['photo'], 'variants');
+    if (!$upload['success']) {
+        echo json_encode([
+            'success' => false,
+            'status'  => 'error',
+            'sku'     => $sku,
+            'slot'    => $slot,
+            'message' => $upload['message'] ?? 'Gagal mengunggah gambar.',
+        ]);
+        exit;
+    }
+
+    try {
+        if ($existingVar) {
+            $oldImg = $existingVar[$slotCol] ?? '';
+            $db->prepare("UPDATE product_variations SET {$slotCol} = ? WHERE id = ? AND product_id = ?")
+               ->execute([$upload['path'], $existingVar['id'], $productId]);
+            if (!empty($oldImg) && $oldImg !== $upload['path']) {
+                deleteUploadedFile($oldImg);
+            }
+            echo json_encode([
+                'success'        => true,
+                'status'         => 'updated',
+                'sku'            => $existingVar['sku'],
+                'variation_name' => $existingVar['variation_name'] ?: $existingVar['sku'],
+                'slot'           => $slot,
+                'path'           => $upload['path'],
+                'message'        => "Foto slot {$slot} diperbarui untuk \"{$existingVar['sku']}\".",
+            ]);
+        } else {
+            // Buat nama varian otomatis dari SKU jika kosong
+            $varName = $customName;
+            if ($varName === '') {
+                $parentSku = trim((string)($product['sku'] ?? ''));
+                $derived = $sku;
+                if ($parentSku !== '' && stripos($derived, $parentSku) === 0) {
+                    $rest = ltrim(substr($derived, strlen($parentSku)), "-_ \t");
+                    if ($rest !== '') $derived = $rest;
+                }
+                $varName = trim((string)preg_replace('/\s+/', ' ', str_replace(['_', '-'], ' ', $derived)));
+                if ($varName === '') $varName = $sku;
+            }
+
+            $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, {$slotCol}, stock_qty, base_price) VALUES (?, ?, ?, ?, ?, ?)")
+               ->execute([$productId, $sku, $varName, $upload['path'], $defaultQty, $product['base_price']]);
+            $newVarId = (int)$db->lastInsertId();
+
+            // Sinkronkan saldo gudang & log stok awal
+            if (function_exists('ensureVariationBalances')) {
+                ensureVariationBalances($db, $newVarId);
+            }
+            syncProductStock($productId);
+
+            if ($defaultQty > 0) {
+                $userId = getCurrentUser()['id'] ?? null;
+                $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, 0, ?, 'restok', 'Import massal varian & foto', ?)")
+                   ->execute([$newVarId, $defaultQty, $defaultQty, $userId]);
+            }
+
+            echo json_encode([
+                'success'        => true,
+                'status'         => 'created',
+                'sku'            => $sku,
+                'variation_name' => $varName,
+                'slot'           => $slot,
+                'path'           => $upload['path'],
+                'message'        => "Varian baru \"{$varName}\" ({$sku}) dibuat + foto slot {$slot}.",
+            ]);
+        }
+    } catch (PDOException $e) {
+        deleteUploadedFile($upload['path']);
+        echo json_encode([
+            'success' => false,
+            'status'  => 'error',
+            'sku'     => $sku,
+            'slot'    => $slot,
+            'message' => 'Error database: ' . $e->getMessage(),
+        ]);
+    }
+    exit;
+}
+
+// =============================================
 // HANDLE ACTIONS
 // =============================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -686,6 +897,10 @@ include INCLUDES_PATH . '/header.php';
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
             <span class="btn-text">Atur Harga</span>
         </a>
+        <button class="btn btn-outline" onclick="openModal('modalBulkImportPhoto')" id="btnBulkImportPhoto" style="gap:6px; color:darkgreen; border-color:darkgreen;" title="Import Massal Varian & Foto (SKU)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span class="btn-text">Import Massal &amp; Foto</span>
+        </button>
         <button class="btn btn-outline" onclick="openModal('modalBulkStock')" id="btnBulkStock" title="Atur Stok Masuk">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
             <span class="btn-text">Atur Stok Masuk</span>
@@ -1270,5 +1485,720 @@ initRupiahInput('.rupiah-input');
         </form>
     </div>
 </div>
+
+<!-- Modal: Import Massal Varian & Foto (Nama File = SKU) -->
+<div class="modal-overlay" id="modalBulkImportPhoto">
+    <div class="modal modal-lg" style="max-width:760px;">
+        <div class="modal-header" style="background: linear-gradient(135deg, #15803d, #166534); color:#fff; border-radius: var(--border-radius-lg) var(--border-radius-lg) 0 0;">
+            <div style="display:flex;align-items:center;gap:10px;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <div>
+                    <h3 class="modal-title" style="color:#fff; margin:0;">Import Massal Varian &amp; Foto</h3>
+                    <div style="font-size:0.74rem; opacity:0.88;">Nama file foto otomatis menjadi acuan <strong>SKU Varian</strong></div>
+                </div>
+            </div>
+            <button class="modal-close" onclick="closeBulkImportModal()" style="color:#fff;">&times;</button>
+        </div>
+        <div class="modal-body" style="display:flex; flex-direction:column; gap:14px;">
+            <!-- Panduan Singkat -->
+            <?php $bipSampleParent = trim((string)($product['sku'] ?? '')) ?: 'ABG'; ?>
+            <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:12px 14px; font-size:0.8rem; color:#166534; line-height:1.55;">
+                <strong>Aturan Penamaan File Foto (Format: <code>SKU Induk-Nama Foto</code>):</strong>
+                <ul style="margin:4px 0 0 18px; padding:0;">
+                    <li><code>1.jpg</code> → SKU otomatis <strong><code><?= htmlspecialchars($bipSampleParent . '-1') ?></code></strong> (<strong>Foto Utama</strong>)</li>
+                    <li><code>1-2.jpg</code> / <code>1_2.jpg</code> → <strong>Foto 2</strong>, <code>1-3.jpg</code> / <code>1_3.jpg</code> → <strong>Foto 3</strong> untuk SKU <code><?= htmlspecialchars($bipSampleParent . '-1') ?></code></li>
+                    <li>Jika nama file sudah diawali SKU induk (mis. <code><?= htmlspecialchars($bipSampleParent . '-1.jpg') ?></code>), tidak akan digandakan.</li>
+                </ul>
+            </div>
+
+            <!-- Pengaturan -->
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; align-items:center; background:var(--gray-50); border:1px solid var(--border-color); border-radius:10px; padding:12px 14px;">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.82rem; font-weight:600;">
+                    <input type="checkbox" id="bipAutoCreate" checked style="width:16px;height:16px;accent-color:#15803d;">
+                    Buat varian baru jika SKU belum ada
+                </label>
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.82rem; font-weight:600;">
+                    <input type="checkbox" id="bipOverwrite" checked style="width:16px;height:16px;accent-color:#15803d;">
+                    Timpa foto lama jika slot terisi
+                </label>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <label for="bipDefaultStock" style="font-size:0.78rem; color:var(--gray-600); white-space:nowrap;">Stok awal baru:</label>
+                    <input type="number" id="bipDefaultStock" class="form-control" value="0" min="0" style="width:80px; padding:5px 8px; font-size:0.82rem;">
+                </div>
+            </div>
+
+            <!-- Dropzone -->
+            <div id="bipDropzone"
+                 style="border:2px dashed #86efac; background:#f8fafc; border-radius:12px; padding:24px 16px; text-align:center; cursor:pointer; transition:all 0.15s;"
+                 onclick="document.getElementById('bipFileInput').click()">
+                <input type="file" id="bipFileInput" accept="image/jpeg,image/png,image/webp,image/gif" multiple style="display:none;" onchange="handleBulkPhotoFiles(this.files)">
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#15803d" stroke-width="1.8" style="margin-bottom:6px;"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                <div style="font-weight:700; color:var(--gray-800); font-size:0.9rem;">Klik atau seret banyak foto varian ke sini</div>
+                <div style="font-size:0.76rem; color:var(--gray-500); margin-top:2px;">Format JPG / PNG / WebP / GIF · Tidak ada batas 20 file (diunggah bertahap otomatis)</div>
+            </div>
+
+            <!-- Preview & Queue Table -->
+            <div id="bipQueueWrap" style="display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; flex-wrap:wrap;">
+                    <div style="font-size:0.82rem; font-weight:700; color:var(--gray-800);">
+                        Daftar Antrian Foto (<span id="bipQueueCount">0</span> file)
+                    </div>
+                    <button type="button" class="btn btn-sm btn-ghost" onclick="clearBulkPhotoQueue()" style="color:var(--danger); font-size:0.76rem;">Kosongkan Daftar</button>
+                </div>
+
+                <!-- Progress Bar -->
+                <div id="bipProgressWrap" style="display:none; margin-bottom:10px;">
+                    <div style="display:flex; justify-content:space-between; font-size:0.76rem; font-weight:600; margin-bottom:4px;">
+                        <span id="bipProgressText">Mengunggah...</span>
+                        <span id="bipProgressPct">0%</span>
+                    </div>
+                    <div style="height:8px; background:var(--gray-200); border-radius:999px; overflow:hidden;">
+                        <div id="bipProgressBar" style="height:100%; width:0%; background:linear-gradient(90deg,#16a34a,#15803d); transition:width 0.2s;"></div>
+                    </div>
+                </div>
+
+                <div style="max-height:300px; overflow-y:auto; border:1px solid var(--border-color); border-radius:10px;">
+                    <table class="table" style="margin:0; font-size:0.8rem;">
+                        <thead style="position:sticky; top:0; background:var(--gray-50); z-index:2;">
+                            <tr>
+                                <th style="width:52px;">Foto</th>
+                                <th>Nama File</th>
+                                <th>Acuan SKU</th>
+                                <th style="width:72px; text-align:center;">Slot</th>
+                                <th>Nama Varian (Baru)</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bipQueueBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Result Summary -->
+            <div id="bipSummary" style="display:none; padding:12px 14px; border-radius:10px; font-size:0.82rem; font-weight:600;"></div>
+
+            <!-- Shortcut CSV Import -->
+            <div style="border-top:1px dashed var(--border-color); padding-top:10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <span style="font-size:0.76rem; color:var(--gray-500);">Butuh import data teks (SKU, Nama Varian, Stok) lewat CSV?</span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <a href="<?= BASE_URL ?>/api/import.php?action=download_template&type=variations&product_id=<?= $productId ?>" class="btn btn-sm btn-outline" style="font-size:0.75rem;">Download Template CSV</a>
+                    <button type="button" class="btn btn-sm btn-outline" style="font-size:0.75rem;" onclick="closeModal('modalBulkImportPhoto'); openModal('modalImport_variations');">Import CSV Varian</button>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <button type="button" class="btn btn-outline" onclick="closeBulkImportModal()">Tutup</button>
+            <div style="display:flex; gap:8px;">
+                <button type="button" class="btn btn-primary" id="bipRefreshBtn" style="display:none;" onclick="window.location.reload()">Selesai &amp; Muat Ulang</button>
+                <button type="button" class="btn btn-primary" id="bipStartBtn" style="background:linear-gradient(135deg,#16a34a,#15803d); border-color:#15803d;" onclick="startBulkPhotoUpload()" disabled>
+                    Mulai Import Foto
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Import CSV Varian -->
+<div class="modal-overlay" id="modalImport_variations">
+    <div class="modal">
+        <div class="modal-header">
+            <h3 class="modal-title">Import CSV Varian</h3>
+            <button type="button" class="modal-close" onclick="closeModal('modalImport_variations')">&times;</button>
+        </div>
+        <form action="<?= BASE_URL ?>/api/import.php" method="POST" enctype="multipart/form-data">
+            <input type="hidden" name="action" value="upload_csv">
+            <input type="hidden" name="type" value="variations">
+            <input type="hidden" name="product_id" value="<?= $productId ?>">
+            <div class="modal-body">
+                <div class="form-group mb-16" style="background:var(--gray-50); padding:12px; border-radius:6px; border:1px solid var(--border-color);">
+                    <label class="form-label mb-8">Belum punya template?</label>
+                    <a href="<?= BASE_URL ?>/api/import.php?action=download_template&type=variations&product_id=<?= $productId ?>" class="btn btn-outline btn-sm">Download Template CSV</a>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Pilih File CSV (.csv) <span class="required">*</span></label>
+                    <input type="file" name="csv_file" class="form-control" accept=".csv" required>
+                    <span class="form-hint">Setelah import CSV selesai, gunakan <strong>Import Massal &amp; Foto</strong> untuk memasangkan foto berdasarkan SKU.</span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal('modalImport_variations')">Batal</button>
+                <button type="submit" class="btn btn-primary">Mulai Import CSV</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+// =============================================
+// IMPORT MASSAL VARIAN & FOTO (NAMA FILE = SKU)
+// =============================================
+const bipProductId   = <?= (int)$productId ?>;
+const bipUploadUrl   = <?= json_encode(BASE_URL . '/admin/variations.php?product_id=' . $productId) ?>;
+const bipParentSku   = <?= json_encode(trim((string)($product['sku'] ?? ''))) ?>;
+const bipExistingVars = <?= json_encode(array_values(array_map(fn($v) => [
+    'id'             => (int)$v['id'],
+    'sku'            => (string)$v['sku'],
+    'variation_name' => (string)($v['variation_name'] ?? ''),
+    'has_img1'       => !empty($v['image']),
+    'has_img2'       => !empty($v['image2']),
+    'has_img3'       => !empty($v['image3']),
+], $variations))) ?>;
+
+let bipQueue = [];
+let bipUploading = false;
+let bipHasChanges = false;
+let bipNextUid = 1;
+
+function findBipExistingBySku(sku) {
+    const key = String(sku || '').trim().toLowerCase();
+    if (!key) return null;
+    return bipExistingVars.find(v => String(v.sku || '').trim().toLowerCase() === key) || null;
+}
+
+function deriveBipVarName(sku) {
+    let derived = String(sku || '').trim();
+    if (bipParentSku && derived.toLowerCase().startsWith(bipParentSku.toLowerCase())) {
+        const rest = derived.slice(bipParentSku.length).replace(/^[-_\s\t]+/, '');
+        if (rest) derived = rest;
+    }
+    const clean = derived.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return clean || String(sku || '').trim();
+}
+
+function buildBipSkuWithParent(rawName) {
+    const clean = String(rawName || '').trim();
+    if (!clean || !bipParentSku) return clean;
+    const pLower = bipParentSku.toLowerCase();
+    const cLower = clean.toLowerCase();
+    if (cLower === pLower) return clean;
+    if (cLower.startsWith(pLower + '-') || cLower.startsWith(pLower + '_')) return clean;
+    return bipParentSku + '-' + clean;
+}
+
+function parseBipFilename(fileName) {
+    const baseName = String(fileName || '').replace(/\.[^/.]+$/, '').trim();
+    if (!baseName) return { sku: '', slot: 1, existing: null };
+
+    const prefixedName = buildBipSkuWithParent(baseName);
+    let exact = findBipExistingBySku(prefixedName);
+    if (!exact && prefixedName.toLowerCase() !== baseName.toLowerCase()) {
+        exact = findBipExistingBySku(baseName);
+    }
+    if (exact) {
+        return { sku: exact.sku, slot: 1, existing: exact };
+    }
+
+    const m23 = baseName.match(/^(.+)[-_]([23])$/);
+    if (m23) {
+        const subBase = m23[1].trim();
+        const subPrefixed = buildBipSkuWithParent(subBase);
+        const matchSub = findBipExistingBySku(subPrefixed) ||
+            (subPrefixed.toLowerCase() !== subBase.toLowerCase() ? findBipExistingBySku(subBase) : null);
+        return {
+            sku: matchSub ? matchSub.sku : subPrefixed,
+            slot: parseInt(m23[2], 10),
+            existing: matchSub
+        };
+    }
+
+    const m1 = baseName.match(/^(.+)[-_](1)$/);
+    if (m1) {
+        const subBase = m1[1].trim();
+        const subPrefixed = buildBipSkuWithParent(subBase);
+        const matchSub = findBipExistingBySku(subPrefixed) ||
+            (subPrefixed.toLowerCase() !== subBase.toLowerCase() ? findBipExistingBySku(subBase) : null);
+        if (matchSub) {
+            return { sku: matchSub.sku, slot: 1, existing: matchSub };
+        }
+    }
+
+    return { sku: prefixedName, slot: 1, existing: null };
+}
+
+function getBipDuplicateKeys() {
+    const counts = {};
+    bipQueue.forEach(item => {
+        if (item.state !== 'pending') return;
+        const k = item.sku.trim().toLowerCase() + '::' + item.slot;
+        if (item.sku.trim()) counts[k] = (counts[k] || 0) + 1;
+    });
+    return counts;
+}
+
+function getBipBadgeInfo(item, dupCounts) {
+    if (item.state === 'uploading') {
+        return { text: 'Mengunggah...', bg: '#dbeafe', color: '#1d4ed8', note: '' };
+    }
+    if (item.state === 'created') {
+        return { text: 'Dibuat', bg: '#dcfce7', color: '#15803d', note: item.message };
+    }
+    if (item.state === 'updated') {
+        return { text: 'Diperbarui', bg: '#d1fae5', color: '#047857', note: item.message };
+    }
+    if (item.state === 'skipped') {
+        return { text: 'Dilewati', bg: '#f3f4f6', color: '#4b5563', note: item.message };
+    }
+    if (item.state === 'conflict') {
+        return { text: 'Konflik SKU', bg: '#fef3c7', color: '#b45309', note: item.message };
+    }
+    if (item.state === 'error') {
+        return { text: 'Gagal', bg: '#fee2e2', color: '#b91c1c', note: item.message };
+    }
+
+    // Pending preview
+    const skuClean = item.sku.trim();
+    if (!skuClean) {
+        return { text: 'SKU Kosong', bg: '#fee2e2', color: '#b91c1c', note: 'Isi acuan SKU terlebih dahulu.' };
+    }
+
+    const autoCreate = document.getElementById('bipAutoCreate')?.checked ?? true;
+    const overwrite  = document.getElementById('bipOverwrite')?.checked ?? true;
+    const existing   = findBipExistingBySku(skuClean);
+    const dupKey     = skuClean.toLowerCase() + '::' + item.slot;
+    const isDup      = (dupCounts && dupCounts[dupKey] > 1);
+    const dupNote    = isDup ? 'Ada lebih dari 1 file untuk SKU & slot yang sama.' : '';
+
+    if (existing) {
+        const hasSlot = existing['has_img' + item.slot];
+        if (hasSlot && !overwrite) {
+            return { text: 'Lewati · Terisi', bg: '#f3f4f6', color: '#4b5563', note: dupNote || 'Foto slot ' + item.slot + ' sudah terisi.' };
+        }
+        if (hasSlot && overwrite) {
+            return { text: 'Cocok · Timpa Foto', bg: '#fef3c7', color: '#b45309', note: dupNote };
+        }
+        return { text: 'Cocok · Update Foto', bg: '#dbeafe', color: '#1d4ed8', note: dupNote };
+    }
+
+    if (!autoCreate) {
+        return { text: 'Lewati · SKU Baru', bg: '#f3f4f6', color: '#4b5563', note: 'Auto-buat dimatikan.' };
+    }
+    return { text: 'SKU Baru · Dibuat', bg: '#dcfce7', color: '#15803d', note: dupNote };
+}
+
+function renderBipBadgeHtml(info) {
+    let html = `<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:0.71rem;font-weight:700;white-space:nowrap;background:${info.bg};color:${info.color};">${escHtmlDist(info.text)}</span>`;
+    if (info.note) {
+        html += `<div style="font-size:0.68rem;color:var(--gray-500);margin-top:2px;line-height:1.25;">${escHtmlDist(info.note)}</div>`;
+    }
+    return html;
+}
+
+function refreshBipStatuses() {
+    const dupCounts = getBipDuplicateKeys();
+    bipQueue.forEach(item => {
+        const row = document.getElementById('bipRow_' + item.uid);
+        if (!row) return;
+        const badgeCell = row.querySelector('.bip-status-cell');
+        if (badgeCell) {
+            badgeCell.innerHTML = renderBipBadgeHtml(getBipBadgeInfo(item, dupCounts));
+        }
+        const nameInput = row.querySelector('.bip-varname-input');
+        if (nameInput && item.state === 'pending') {
+            const existing = findBipExistingBySku(item.sku);
+            if (existing) {
+                nameInput.disabled = true;
+                nameInput.style.background = 'var(--gray-100)';
+                nameInput.value = existing.variation_name || existing.sku;
+            } else {
+                nameInput.disabled = bipUploading;
+                nameInput.style.background = '#fff';
+                if (!item.customNameEdited) {
+                    item.varName = deriveBipVarName(item.sku);
+                }
+                if (document.activeElement !== nameInput) {
+                    nameInput.value = item.varName;
+                }
+            }
+        }
+    });
+    updateBipStartButton();
+}
+
+function updateBipStartButton() {
+    const startBtn = document.getElementById('bipStartBtn');
+    const countEl  = document.getElementById('bipQueueCount');
+    const pendingCount = bipQueue.filter(i => i.state === 'pending').length;
+    if (countEl) countEl.textContent = bipQueue.length;
+    if (!startBtn) return;
+    startBtn.disabled = bipUploading || pendingCount === 0;
+    if (bipUploading) {
+        startBtn.textContent = 'Mengunggah...';
+    } else if (pendingCount > 0) {
+        startBtn.textContent = `Mulai Import (${pendingCount} Foto)`;
+    } else {
+        startBtn.textContent = 'Mulai Import Foto';
+    }
+}
+
+function renderBipQueue() {
+    const wrap = document.getElementById('bipQueueWrap');
+    const body = document.getElementById('bipQueueBody');
+    if (!wrap || !body) return;
+
+    if (bipQueue.length === 0) {
+        wrap.style.display = 'none';
+        body.innerHTML = '';
+        updateBipStartButton();
+        return;
+    }
+
+    wrap.style.display = 'block';
+    const dupCounts = getBipDuplicateKeys();
+    body.innerHTML = '';
+
+    bipQueue.forEach(item => {
+        const existing = findBipExistingBySku(item.sku);
+        const isLocked = bipUploading || item.state !== 'pending';
+        const tr = document.createElement('tr');
+        tr.id = 'bipRow_' + item.uid;
+
+        const nameVal = existing ? (existing.variation_name || existing.sku) : item.varName;
+        const nameDisabled = isLocked || !!existing;
+        const nameBg = nameDisabled ? 'var(--gray-100)' : '#fff';
+
+        tr.innerHTML = `
+            <td style="padding:6px 8px; vertical-align:middle;">
+                <img src="${item.objectUrl}" alt="" style="width:40px;height:40px;object-fit:cover;border-radius:6px;border:1px solid var(--border-color);display:block;">
+            </td>
+            <td style="padding:6px 8px; vertical-align:middle; max-width:155px;">
+                <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--gray-800);" title="${escHtmlDist(item.file.name)}">${escHtmlDist(item.file.name)}</div>
+                <div style="font-size:0.69rem;color:var(--gray-500);">${(item.file.size / 1024).toFixed(0)} KB</div>
+            </td>
+            <td style="padding:6px 8px; vertical-align:middle; min-width:130px;">
+                <input type="text" class="form-control bip-sku-input" value="${escHtmlDist(item.sku)}"
+                       ${isLocked ? 'disabled' : ''}
+                       style="padding:4px 7px;font-size:0.76rem;font-family:var(--font-mono);"
+                       oninput="onBipSkuInput(${item.uid}, this.value)">
+            </td>
+            <td style="padding:6px 8px; vertical-align:middle; text-align:center;">
+                <select class="form-control bip-slot-select" ${isLocked ? 'disabled' : ''}
+                        style="padding:4px 4px;font-size:0.76rem;width:58px;margin:0 auto;"
+                        onchange="onBipSlotChange(${item.uid}, this.value)">
+                    <option value="1" ${item.slot === 1 ? 'selected' : ''}>1</option>
+                    <option value="2" ${item.slot === 2 ? 'selected' : ''}>2</option>
+                    <option value="3" ${item.slot === 3 ? 'selected' : ''}>3</option>
+                </select>
+            </td>
+            <td style="padding:6px 8px; vertical-align:middle; min-width:125px;">
+                <input type="text" class="form-control bip-varname-input" value="${escHtmlDist(nameVal)}"
+                       placeholder="Otomatis dari SKU"
+                       ${nameDisabled ? 'disabled' : ''}
+                       style="padding:4px 7px;font-size:0.76rem;background:${nameBg};"
+                       oninput="onBipVarNameInput(${item.uid}, this.value)">
+            </td>
+            <td style="padding:6px 8px; vertical-align:middle; min-width:130px;">
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px;">
+                    <div class="bip-status-cell">${renderBipBadgeHtml(getBipBadgeInfo(item, dupCounts))}</div>
+                    ${item.state === 'pending' && !bipUploading
+                        ? `<button type="button" onclick="removeBipItem(${item.uid})" title="Hapus dari antrian" style="border:none;background:none;color:var(--gray-400);cursor:pointer;font-size:1rem;line-height:1;padding:0 2px;">&times;</button>`
+                        : ''}
+                </div>
+            </td>
+        `;
+        body.appendChild(tr);
+    });
+
+    updateBipStartButton();
+}
+
+function onBipSkuInput(uid, val) {
+    const item = bipQueue.find(i => i.uid === uid);
+    if (!item || item.state !== 'pending') return;
+    item.sku = String(val || '').trim();
+    if (!item.customNameEdited) {
+        item.varName = deriveBipVarName(item.sku);
+    }
+    refreshBipStatuses();
+}
+
+function onBipSlotChange(uid, val) {
+    const item = bipQueue.find(i => i.uid === uid);
+    if (!item || item.state !== 'pending') return;
+    item.slot = Math.min(3, Math.max(1, parseInt(val, 10) || 1));
+    refreshBipStatuses();
+}
+
+function onBipVarNameInput(uid, val) {
+    const item = bipQueue.find(i => i.uid === uid);
+    if (!item || item.state !== 'pending') return;
+    item.varName = String(val || '');
+    item.customNameEdited = item.varName.trim() !== '';
+}
+
+function removeBipItem(uid) {
+    if (bipUploading) return;
+    const idx = bipQueue.findIndex(i => i.uid === uid);
+    if (idx === -1) return;
+    URL.revokeObjectURL(bipQueue[idx].objectUrl);
+    bipQueue.splice(idx, 1);
+    renderBipQueue();
+}
+
+function handleBulkPhotoFiles(fileList) {
+    if (bipUploading || !fileList || fileList.length === 0) return;
+
+    const validExt = /\.(jpe?g|png|webp|gif)$/i;
+    const added = [];
+    let skippedNonImg = 0;
+
+    Array.from(fileList).forEach(file => {
+        const isImg = (file.type && file.type.startsWith('image/')) || validExt.test(file.name);
+        if (!isImg) {
+            skippedNonImg++;
+            return;
+        }
+        const already = bipQueue.some(q =>
+            q.file.name === file.name &&
+            q.file.size === file.size &&
+            q.file.lastModified === file.lastModified
+        );
+        if (already) return;
+
+        const parsed = parseBipFilename(file.name);
+        added.push({
+            uid: bipNextUid++,
+            file,
+            objectUrl: URL.createObjectURL(file),
+            sku: parsed.sku,
+            slot: parsed.slot,
+            varName: deriveBipVarName(parsed.sku),
+            customNameEdited: false,
+            state: 'pending',
+            message: ''
+        });
+    });
+
+    // Sort slot 1 dulu agar foto utama membuat varian sebelum foto 2/3
+    added.sort((a, b) => {
+        if (a.slot !== b.slot) return a.slot - b.slot;
+        return a.sku.localeCompare(b.sku, 'id', { numeric: true, sensitivity: 'base' });
+    });
+
+    bipQueue.push(...added);
+
+    const fileInput = document.getElementById('bipFileInput');
+    if (fileInput) fileInput.value = '';
+
+    const summary = document.getElementById('bipSummary');
+    if (summary && added.length > 0) summary.style.display = 'none';
+
+    if (skippedNonImg > 0 && typeof showToast === 'function') {
+        showToast(`${skippedNonImg} file bukan gambar dilewati.`, 'warning');
+    }
+
+    renderBipQueue();
+}
+
+function clearBulkPhotoQueue() {
+    if (bipUploading) return;
+    bipQueue.forEach(item => URL.revokeObjectURL(item.objectUrl));
+    bipQueue = [];
+    const fileInput = document.getElementById('bipFileInput');
+    if (fileInput) fileInput.value = '';
+    const progWrap = document.getElementById('bipProgressWrap');
+    if (progWrap) progWrap.style.display = 'none';
+    const summary = document.getElementById('bipSummary');
+    if (summary) summary.style.display = 'none';
+    renderBipQueue();
+}
+
+function closeBulkImportModal() {
+    if (bipUploading) {
+        if (typeof showToast === 'function') {
+            showToast('Proses upload masih berjalan, tunggu hingga selesai.', 'warning');
+        } else {
+            alert('Proses upload masih berjalan, tunggu hingga selesai.');
+        }
+        return;
+    }
+    if (bipHasChanges) {
+        window.location.reload();
+        return;
+    }
+    closeModal('modalBulkImportPhoto');
+}
+
+function setBipControlsDisabled(disabled) {
+    ['bipAutoCreate', 'bipOverwrite', 'bipDefaultStock', 'bipFileInput'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = disabled;
+    });
+}
+
+async function startBulkPhotoUpload() {
+    if (bipUploading) return;
+    const pendingItems = bipQueue
+        .filter(i => i.state === 'pending')
+        .sort((a, b) => a.slot - b.slot);
+
+    if (pendingItems.length === 0) return;
+
+    bipUploading = true;
+    setBipControlsDisabled(true);
+    renderBipQueue();
+
+    const autoCreate   = document.getElementById('bipAutoCreate')?.checked ? '1' : '0';
+    const overwrite    = document.getElementById('bipOverwrite')?.checked ? '1' : '0';
+    const defaultStock = Math.max(0, parseInt(document.getElementById('bipDefaultStock')?.value, 10) || 0);
+
+    const progWrap = document.getElementById('bipProgressWrap');
+    const progBar  = document.getElementById('bipProgressBar');
+    const progText = document.getElementById('bipProgressText');
+    const progPct  = document.getElementById('bipProgressPct');
+    const summary  = document.getElementById('bipSummary');
+    const refBtn   = document.getElementById('bipRefreshBtn');
+
+    if (progWrap) progWrap.style.display = 'block';
+    if (summary) summary.style.display = 'none';
+
+    const stats = { created: 0, updated: 0, skipped: 0, conflict: 0, error: 0 };
+    const total = pendingItems.length;
+
+    for (let i = 0; i < total; i++) {
+        const item = pendingItems[i];
+        item.state = 'uploading';
+        item.message = '';
+
+        const row = document.getElementById('bipRow_' + item.uid);
+        const badgeCell = row?.querySelector('.bip-status-cell');
+        if (badgeCell) badgeCell.innerHTML = renderBipBadgeHtml(getBipBadgeInfo(item));
+        if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+        if (progText) progText.textContent = `Mengunggah ${i + 1} / ${total}: ${item.file.name}`;
+        const pctStart = Math.round((i / total) * 100);
+        if (progBar) progBar.style.width = pctStart + '%';
+        if (progPct) progPct.textContent = pctStart + '%';
+
+        const fd = new FormData();
+        fd.append('action', 'ajax_import_photo');
+        fd.append('photo', item.file);
+        fd.append('sku', item.sku.trim());
+        fd.append('img_slot', String(item.slot));
+        fd.append('variation_name', item.customNameEdited ? item.varName.trim() : '');
+        fd.append('auto_create', autoCreate);
+        fd.append('overwrite', overwrite);
+        fd.append('default_stock', String(defaultStock));
+
+        try {
+            const resp = await fetch(bipUploadUrl, {
+                method: 'POST',
+                body: fd,
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            const data = await resp.json();
+            const st = data.status || (data.success ? 'updated' : 'error');
+            item.state = ['created', 'updated', 'skipped', 'conflict', 'error'].includes(st) ? st : 'error';
+            item.message = data.message || '';
+            if (stats[item.state] !== undefined) stats[item.state]++;
+
+            if (item.state === 'created' || item.state === 'updated') {
+                bipHasChanges = true;
+                const returnedSku = data.sku || item.sku;
+                let ex = findBipExistingBySku(returnedSku);
+                const slotKey = 'has_img' + (data.slot || item.slot);
+                if (!ex) {
+                    ex = {
+                        id: 0,
+                        sku: returnedSku,
+                        variation_name: data.variation_name || item.varName || returnedSku,
+                        has_img1: false,
+                        has_img2: false,
+                        has_img3: false
+                    };
+                    bipExistingVars.push(ex);
+                }
+                ex[slotKey] = true;
+            }
+        } catch (err) {
+            item.state = 'error';
+            item.message = 'Koneksi gagal atau respons server tidak valid.';
+            stats.error++;
+        }
+
+        if (badgeCell) badgeCell.innerHTML = renderBipBadgeHtml(getBipBadgeInfo(item));
+        const pctDone = Math.round(((i + 1) / total) * 100);
+        if (progBar) progBar.style.width = pctDone + '%';
+        if (progPct) progPct.textContent = pctDone + '%';
+    }
+
+    if (progText) progText.textContent = `Selesai memproses ${total} foto.`;
+
+    bipUploading = false;
+    setBipControlsDisabled(false);
+    renderBipQueue();
+
+    if (summary) {
+        const failTotal = stats.conflict + stats.error;
+        const okTotal = stats.created + stats.updated;
+        if (failTotal === 0 && okTotal > 0) {
+            summary.style.background = '#f0fdf4';
+            summary.style.border = '1px solid #bbf7d0';
+            summary.style.color = '#166534';
+        } else if (okTotal > 0) {
+            summary.style.background = '#fffbeb';
+            summary.style.border = '1px solid #fde68a';
+            summary.style.color = '#92400e';
+        } else {
+            summary.style.background = '#fef2f2';
+            summary.style.border = '1px solid #fecaca';
+            summary.style.color = '#991b1b';
+        }
+        summary.innerHTML =
+            `Hasil Import: ` +
+            `<strong>${stats.created} dibuat</strong> · ` +
+            `<strong>${stats.updated} diperbarui</strong> · ` +
+            `<strong>${stats.skipped} dilewati</strong>` +
+            (stats.conflict > 0 ? ` · <strong style="color:#b45309;">${stats.conflict} konflik</strong>` : '') +
+            (stats.error > 0 ? ` · <strong style="color:#b91c1c;">${stats.error} gagal</strong>` : '');
+        summary.style.display = 'block';
+    }
+
+    if (refBtn && bipHasChanges) {
+        refBtn.style.display = 'inline-flex';
+    }
+}
+
+(function initBipDropzone() {
+    const dz = document.getElementById('bipDropzone');
+    if (dz) {
+        ['dragenter', 'dragover'].forEach(evt => {
+            dz.addEventListener(evt, e => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (bipUploading) return;
+                dz.style.borderColor = '#15803d';
+                dz.style.background = '#f0fdf4';
+            });
+        });
+        ['dragleave', 'drop'].forEach(evt => {
+            dz.addEventListener(evt, e => {
+                e.preventDefault();
+                e.stopPropagation();
+                dz.style.borderColor = '#86efac';
+                dz.style.background = '#f8fafc';
+            });
+        });
+        dz.addEventListener('drop', e => {
+            if (bipUploading) return;
+            const dt = e.dataTransfer;
+            if (dt && dt.files && dt.files.length > 0) {
+                handleBulkPhotoFiles(dt.files);
+            }
+        });
+    }
+
+    ['bipAutoCreate', 'bipOverwrite', 'bipDefaultStock'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('change', refreshBipStatuses);
+    });
+
+    window.addEventListener('beforeunload', e => {
+        if (bipUploading) {
+            e.preventDefault();
+            e.returnValue = '';
+        }
+    });
+})();
+</script>
 
 <?php include INCLUDES_PATH . '/footer.php'; ?>

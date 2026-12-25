@@ -266,6 +266,8 @@ $priceTypes = $db->query("
     ORDER BY CASE WHEN name = 'Reseller' THEN 0 WHEN name = 'Umum' THEN 1 ELSE 2 END, id ASC
 ")->fetchAll();
 $totalPriceRows = (int)$db->query("SELECT COUNT(*) FROM product_prices")->fetchColumn();
+$pricedProducts = (int)$db->query("SELECT COUNT(DISTINCT product_id) FROM product_prices")->fetchColumn();
+$unpricedProducts = (int)$db->query("SELECT COUNT(*) FROM products p WHERE NOT EXISTS (SELECT 1 FROM product_prices pp WHERE pp.product_id = p.id)")->fetchColumn();
 
 // Ambil error detail dari session jika ada
 $importDetailErrors = $_SESSION['import_price_errors'] ?? [];
@@ -279,21 +281,78 @@ include INCLUDES_PATH . '/header.php';
 ?>
 
 <style>
-.ip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px,100%), 1fr)); gap: 20px; }
-.ip-hint { font-size: 0.8rem; color: var(--gray-500); line-height: 1.55; }
-.ip-hint code { background: var(--gray-100); padding: 1px 5px; border-radius: 4px; font-size: 0.78rem; }
+.ip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px,100%), 1fr)); gap: 16px; }
+.ip-hint { font-size: 0.82rem; color: var(--gray-600); line-height: 1.6; }
+.ip-hint code { background: var(--gray-100); padding: 1px 6px; border-radius: 4px; font-size: 0.77rem; }
 .pt-badge-sys { background: var(--primary-100); color: var(--primary-700); padding: 2px 7px; border-radius: 4px; font-size: 0.68rem; font-weight: 600; margin-left: 6px; }
-.pt-table th { height: 42px; padding: 8px 12px; vertical-align: middle; }
+.pt-table thead th { background: #fdf8f6; height: 42px; padding: 8px 14px; vertical-align: middle; font-size: 0.75rem; }
 .pt-table tbody tr { height: 48px; }
-.pt-table td { height: 48px; padding: 8px 12px; vertical-align: middle; box-sizing: border-box; }
+.pt-table td { height: 48px; padding: 8px 14px; vertical-align: middle; box-sizing: border-box; }
+@media (max-width: 768px) {
+    .stats-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 10px !important; }
+    .stats-grid .stat-card { padding: 12px 10px !important; flex-direction: column !important; align-items: flex-start !important; min-height: 110px !important; gap: 8px !important; border-radius: 12px !important; }
+    .stats-grid .stat-icon { width: 36px !important; height: 36px !important; border-radius: 10px !important; margin: 0 0 2px 0 !important; }
+    .stats-grid .stat-label { font-size: 0.72rem !important; }
+    .stats-grid .stat-value { font-size: clamp(0.95rem, 3.6vw, 1.2rem) !important; }
+    .stats-grid .stat-change { font-size: 0.65rem !important; }
+}
 </style>
 
-<div class="container">
+<!-- ===== STATS OVERVIEW (Seragam dengan Menu Lainnya) ===== -->
+<div class="stats-grid" style="margin-bottom: 20px;">
+    <div class="stat-card success">
+        <div class="stat-icon success">
+            <i data-lucide="check-circle-2" style="width:22px;height:22px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Produk Berharga</div>
+            <div class="stat-value"><?= number_format($pricedProducts) ?></div>
+            <div class="stat-change">produk sudah diset</div>
+        </div>
+    </div>
 
-    <!-- ===== TOOLBAR ===== -->
-    <div class="toolbar" style="gap:10px; flex-wrap:wrap;">
-        <div style="flex:1;"></div>
+    <div class="stat-card info">
+        <div class="stat-icon info">
+            <i data-lucide="tags" style="width:22px;height:22px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Total Baris Harga</div>
+            <div class="stat-value"><?= number_format($totalPriceRows) ?></div>
+            <div class="stat-change">data tersimpan</div>
+        </div>
+    </div>
 
+    <div class="stat-card primary">
+        <div class="stat-icon primary">
+            <i data-lucide="layers" style="width:22px;height:22px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Tipe Harga</div>
+            <div class="stat-value"><?= number_format(count($priceTypes)) ?></div>
+            <div class="stat-change">level harga aktif</div>
+        </div>
+    </div>
+
+    <div class="stat-card warning">
+        <div class="stat-icon warning">
+            <i data-lucide="alert-circle" style="width:22px;height:22px;"></i>
+        </div>
+        <div class="stat-info">
+            <div class="stat-label">Belum Ada Harga</div>
+            <div class="stat-value"><?= number_format($unpricedProducts) ?></div>
+            <div class="stat-change">perlu dilengkapi</div>
+        </div>
+    </div>
+</div>
+
+<!-- ===== TOOLBAR ===== -->
+<div class="toolbar">
+    <div style="display:flex; align-items:center; gap:8px; flex:1;">
+        <a href="<?= BASE_URL ?>/admin/prices.php" class="btn btn-outline" style="gap:6px;">
+            <i data-lucide="arrow-left" style="width:15px;height:15px;"></i> Kembali ke Harga Produk
+        </a>
+    </div>
+    <div class="filter-group">
         <button type="button" class="btn btn-outline" onclick="openModal('modalClearPrices')" style="gap:8px; color:var(--danger); border-color:var(--danger);" <?= $totalPriceRows === 0 ? 'disabled' : '' ?> title="Hapus seluruh data harga jual produk">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
             Kosongkan Harga<?= $totalPriceRows > 0 ? ' (' . number_format($totalPriceRows, 0, ',', '.') . ')' : '' ?>
@@ -304,150 +363,158 @@ include INCLUDES_PATH . '/header.php';
             Ekspor Harga (CSV)
         </a>
     </div>
+</div>
 
-    <!-- ===== DETAIL ERROR (jika ada) ===== -->
-    <?php if (!empty($importDetailErrors)): ?>
-    <div class="alert alert-warning" style="margin-bottom:20px;">
-        <div class="alert-icon">⚠️</div>
-        <div class="alert-message">
-            <strong>Detail baris gagal:</strong>
-            <ul style="margin:6px 0 0 18px; padding:0;">
-                <?php foreach (array_slice($importDetailErrors, 0, 15) as $err): ?>
-                    <li style="font-size:0.82rem;"><?= htmlspecialchars($err) ?></li>
-                <?php endforeach; ?>
-                <?php if (count($importDetailErrors) > 15): ?>
-                    <li style="color:var(--gray-500);">... dan <?= count($importDetailErrors) - 15 ?> baris lainnya.</li>
-                <?php endif; ?>
-            </ul>
-        </div>
+<!-- ===== DETAIL ERROR (jika ada) ===== -->
+<?php if (!empty($importDetailErrors)): ?>
+<div class="alert alert-warning" style="margin-bottom:20px;">
+    <div class="alert-icon"><i data-lucide="alert-triangle" style="width:18px;height:18px;"></i></div>
+    <div class="alert-message">
+        <strong>Detail baris gagal:</strong>
+        <ul style="margin:6px 0 0 18px; padding:0;">
+            <?php foreach (array_slice($importDetailErrors, 0, 15) as $err): ?>
+                <li style="font-size:0.82rem;"><?= htmlspecialchars($err) ?></li>
+            <?php endforeach; ?>
+            <?php if (count($importDetailErrors) > 15): ?>
+                <li style="color:var(--gray-500);">... dan <?= count($importDetailErrors) - 15 ?> baris lainnya.</li>
+            <?php endif; ?>
+        </ul>
     </div>
-    <?php endif; ?>
+</div>
+<?php endif; ?>
 
-    <!-- ===== IMPORT + PANDUAN ===== -->
-    <div class="ip-grid" style="margin-bottom:20px;">
+<!-- ===== IMPORT + PANDUAN ===== -->
+<div class="ip-grid" style="margin-bottom:20px;">
 
-        <!-- Panduan -->
-        <div class="card">
-            <div class="card-header">
-                <h3 class="card-title">📖 Panduan Import Harga</h3>
-            </div>
-            <div class="card-body">
-                <ol class="ip-hint" style="padding-left:18px; margin:0;">
-                    <li style="margin-bottom:8px;">Klik <strong>Ekspor Harga Produk (CSV)</strong> di kanan atas untuk mengunduh template CSV berisi data harga saat ini.</li>
-                    <li style="margin-bottom:8px;">Buka file di Excel / Google Sheets. Kolom yang tersedia:<br>
-                        <code>SKU Induk | Nama Produk | Kategori | HPP | Label Harga | Min. Qty | Harga Umum | Harga Reseller | ...</code>
-                    </li>
-                    <li style="margin-bottom:8px;">Edit harga atau <code>Min. Qty</code> yang ingin diperbarui. <strong>Aturan kolom harga:</strong>
-                        <ul style="margin:4px 0 0 16px; padding:0; list-style:disc;">
-                            <li><strong>Kosong</strong> → tidak diubah (aman untuk dilewati)</li>
-                            <li><strong>0</strong> → harga diset ke 0</li>
-                            <li><strong>Angka > 0</strong> → harga diperbarui ke nilai tersebut</li>
-                        </ul>
-                    </li>
-                    <li style="margin-bottom:8px;">Kolom <code>Min. Qty</code> dapat diedit (minimal 1) untuk memperbarui minimal pembelian pada <code>Label Harga</code> terkait (meskipun kolom harga dikosongkan).</li>
-                    <li style="margin-bottom:8px;">Satu SKU boleh punya beberapa baris untuk tier berbeda (Min. Qty berbeda).</li>
-                    <li style="margin-bottom:8px;"><strong>Jangan ubah</strong> kolom <code>SKU Induk</code>. Simpan sebagai format <strong>CSV</strong>.</li>
-                    <li>Upload file CSV di form sebelah, lalu klik <strong>Impor</strong>.</li>
-                </ol>
-            </div>
-        </div>
-
-        <!-- Form Import -->
-        <div class="card">
-            <div class="card-header">
-                <h3 class="card-title">📥 Impor Harga Produk</h3>
-            </div>
-            <div class="card-body">
-                <p class="ip-hint" style="margin-bottom:16px;">
-                    Upload file CSV hasil ekspor yang sudah diedit. Hanya kolom yang terisi yang akan diperbarui — kolom kosong aman dibiarkan.
-                </p>
-                <form method="POST" enctype="multipart/form-data" style="display:flex; flex-direction:column; gap:16px;">
-                    <input type="hidden" name="action" value="import_product_prices">
-                    <div class="form-group">
-                        <label class="form-label">File CSV Harga Produk <span class="required">*</span></label>
-                        <input type="file" name="csv_file_pp" class="form-control" accept=".csv" required style="padding:10px;">
-                        <span class="form-hint">Format: hasil ekspor dari tombol "Ekspor Harga Produk (CSV)"</span>
-                    </div>
-                    <button type="submit" class="btn btn-primary" style="align-self:flex-start; gap:8px;">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                        Impor Harga Produk
-                    </button>
-                </form>
-            </div>
-        </div>
-
-    </div>
-
-    <!-- ===== MANAJEMEN TIPE HARGA ===== -->
+    <!-- Panduan -->
     <div class="card">
         <div class="card-header">
-            <h3 class="card-title">🏷️ Manajemen Tipe Harga</h3>
+            <h3 class="card-title" style="display:flex; align-items:center; gap:8px; margin:0;">
+                <i data-lucide="book-open" style="width:18px;height:18px;color:var(--primary-600);"></i>
+                Panduan Import Harga
+            </h3>
+        </div>
+        <div class="card-body">
+            <ol class="ip-hint" style="padding-left:18px; margin:0;">
+                <li style="margin-bottom:8px;">Klik <strong>Ekspor Harga (CSV)</strong> di kanan atas untuk mengunduh template CSV berisi data harga saat ini.</li>
+                <li style="margin-bottom:8px;">Buka file di Excel / Google Sheets. Kolom yang tersedia:<br>
+                    <code>SKU Induk | Nama Produk | Kategori | HPP | Label Harga | Min. Qty | Harga Umum | Harga Reseller | ...</code>
+                </li>
+                <li style="margin-bottom:8px;">Edit harga atau <code>Min. Qty</code> yang ingin diperbarui. <strong>Aturan kolom harga:</strong>
+                    <ul style="margin:4px 0 0 16px; padding:0; list-style:disc;">
+                        <li><strong>Kosong</strong> → tidak diubah (aman untuk dilewati)</li>
+                        <li><strong>0</strong> → harga diset ke 0</li>
+                        <li><strong>Angka &gt; 0</strong> → harga diperbarui ke nilai tersebut</li>
+                    </ul>
+                </li>
+                <li style="margin-bottom:8px;">Kolom <code>Min. Qty</code> dapat diedit (minimal 1) untuk memperbarui minimal pembelian pada <code>Label Harga</code> terkait.</li>
+                <li style="margin-bottom:8px;">Satu SKU boleh punya beberapa baris untuk tier berbeda (Min. Qty berbeda).</li>
+                <li style="margin-bottom:8px;"><strong>Jangan ubah</strong> kolom <code>SKU Induk</code>. Simpan sebagai format <strong>CSV</strong>.</li>
+                <li>Upload file CSV di form sebelah, lalu klik <strong>Impor Harga Produk</strong>.</li>
+            </ol>
+        </div>
+    </div>
+
+    <!-- Form Import -->
+    <div class="card">
+        <div class="card-header">
+            <h3 class="card-title" style="display:flex; align-items:center; gap:8px; margin:0;">
+                <i data-lucide="upload" style="width:18px;height:18px;color:var(--primary-600);"></i>
+                Impor Harga Produk
+            </h3>
         </div>
         <div class="card-body">
             <p class="ip-hint" style="margin-bottom:16px;">
-                Tipe harga menentukan kolom harga di menu <strong>Harga Produk</strong> dan CSV ekspor. Tambah tipe baru di sini, maka kolom baru akan otomatis muncul.
+                Upload file CSV hasil ekspor yang sudah diedit. Hanya kolom yang terisi yang akan diperbarui — kolom kosong aman dibiarkan.
             </p>
-            <div style="display:flex; flex-wrap:wrap; gap:20px; align-items:flex-start;">
-
-                <!-- Form Tambah Tipe -->
-                <div style="flex:1; min-width:260px;">
-                    <form method="POST" style="background:var(--gray-50); padding:16px; border-radius:8px; border:1px solid var(--border-color); display:flex; flex-direction:column; gap:12px;">
-                        <input type="hidden" name="action" value="add_price_type">
-                        <div class="form-group" style="margin:0;">
-                            <label class="form-label">Nama Tipe Harga Baru</label>
-                            <input type="text" name="price_type_name" class="form-control" required placeholder="Contoh: Reseller VIP, Shopee, TikTok">
-                            <span class="form-hint">Nama ini akan menjadi kolom baru di CSV dan menu Harga Produk.</span>
-                        </div>
-                        <button type="submit" class="btn btn-primary" style="gap:6px;">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                            Tambah Tipe Harga
-                        </button>
-                    </form>
+            <form method="POST" enctype="multipart/form-data" style="display:flex; flex-direction:column; gap:16px;">
+                <input type="hidden" name="action" value="import_product_prices">
+                <div class="form-group">
+                    <label class="form-label">File CSV Harga Produk <span class="required">*</span></label>
+                    <input type="file" name="csv_file_pp" class="form-control" accept=".csv" required style="padding:10px;">
+                    <span class="form-hint">Format: hasil ekspor dari tombol "Ekspor Harga (CSV)"</span>
                 </div>
-
-                <!-- Tabel Tipe Harga -->
-                <div style="flex:2; min-width:min(280px,100%); border:1px solid var(--border-color); border-radius:8px; overflow:hidden;">
-                    <table class="table pt-table" style="margin:0;">
-                        <thead style="background:var(--gray-50);">
-                            <tr>
-                                <th style="width:50px;">ID</th>
-                                <th>Nama Tipe Harga</th>
-                                <th style="width:80px; text-align:center;">Aksi</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($priceTypes as $pt): ?>
-                            <tr>
-                                <td style="color:var(--gray-400); font-size:0.78rem;"><?= $pt['id'] ?></td>
-                                <td>
-                                    <?= htmlspecialchars($pt['name']) ?>
-                                    <?php if ($pt['id'] == 1 || $pt['id'] == 2): ?>
-                                        <span class="pt-badge-sys">Bawaan Sistem</span>
-                                    <?php endif; ?>
-                                </td>
-                                <td style="text-align:center;">
-                                    <?php if ($pt['id'] != 1 && $pt['id'] != 2): ?>
-                                    <form method="POST" onsubmit="return confirm('Hapus tipe harga "<?= addslashes(htmlspecialchars($pt['name'])) ?>"?\n\nSemua harga produk dengan tipe ini akan ikut terhapus, dan pelanggan terkait akan dialihkan ke tipe Umum.');" style="display:inline;">
-                                        <input type="hidden" name="action" value="delete_price_type">
-                                        <input type="hidden" name="price_type_id" value="<?= $pt['id'] ?>">
-                                        <button type="submit" class="btn btn-sm" style="color:var(--danger); border:1px solid var(--danger); padding:3px 8px; background:none;" title="Hapus">
-                                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
-                                        </button>
-                                    </form>
-                                    <?php else: ?>
-                                        <span style="color:var(--gray-300); font-size:0.75rem;">—</span>
-                                    <?php endif; ?>
-                                </td>
-                            </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-
-            </div>
+                <button type="submit" class="btn btn-primary" style="align-self:flex-start; gap:8px;">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Impor Harga Produk
+                </button>
+            </form>
         </div>
     </div>
 
+</div>
+
+<!-- ===== MANAJEMEN TIPE HARGA ===== -->
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title" style="display:flex; align-items:center; gap:8px; margin:0;">
+            <i data-lucide="tags" style="width:18px;height:18px;color:var(--primary-600);"></i>
+            Manajemen Tipe Harga
+        </h3>
+    </div>
+    <div class="card-body">
+        <p class="ip-hint" style="margin-bottom:16px;">
+            Tipe harga menentukan kolom harga di menu <strong>Harga Produk</strong> dan CSV ekspor. Tambah tipe baru di sini, maka kolom baru akan otomatis muncul.
+        </p>
+        <div style="display:flex; flex-wrap:wrap; gap:20px; align-items:flex-start;">
+
+            <!-- Form Tambah Tipe -->
+            <div style="flex:1; min-width:260px;">
+                <form method="POST" style="background:var(--gray-50); padding:16px; border-radius:var(--border-radius-sm); border:1px solid var(--border-color); display:flex; flex-direction:column; gap:12px;">
+                    <input type="hidden" name="action" value="add_price_type">
+                    <div class="form-group" style="margin:0;">
+                        <label class="form-label">Nama Tipe Harga Baru</label>
+                        <input type="text" name="price_type_name" class="form-control" required placeholder="Contoh: Reseller VIP, Shopee, TikTok">
+                        <span class="form-hint">Nama ini akan menjadi kolom baru di CSV dan menu Harga Produk.</span>
+                    </div>
+                    <button type="submit" class="btn btn-primary" style="gap:6px;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        Tambah Tipe Harga
+                    </button>
+                </form>
+            </div>
+
+            <!-- Tabel Tipe Harga -->
+            <div class="table-responsive" style="flex:2; min-width:min(280px,100%); border:1px solid var(--border-color); border-radius:var(--border-radius-sm); overflow:hidden;">
+                <table class="table pt-table" style="margin:0;">
+                    <thead>
+                        <tr>
+                            <th style="width:60px;">ID</th>
+                            <th>Nama Tipe Harga</th>
+                            <th style="width:80px; text-align:center;">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($priceTypes as $pt): ?>
+                        <tr>
+                            <td style="color:var(--gray-400); font-size:0.78rem;"><?= $pt['id'] ?></td>
+                            <td>
+                                <strong><?= htmlspecialchars($pt['name']) ?></strong>
+                                <?php if ($pt['id'] == 1 || $pt['id'] == 2): ?>
+                                    <span class="pt-badge-sys">Bawaan Sistem</span>
+                                <?php endif; ?>
+                            </td>
+                            <td style="text-align:center;">
+                                <?php if ($pt['id'] != 1 && $pt['id'] != 2): ?>
+                                <form method="POST" onsubmit="return confirm('Hapus tipe harga &quot;<?= addslashes(htmlspecialchars($pt['name'])) ?>&quot;?\n\nSemua harga produk dengan tipe ini akan ikut terhapus, dan pelanggan terkait akan dialihkan ke tipe Umum.');" style="display:inline;">
+                                    <input type="hidden" name="action" value="delete_price_type">
+                                    <input type="hidden" name="price_type_id" value="<?= $pt['id'] ?>">
+                                    <button type="submit" class="btn btn-sm btn-outline" style="color:var(--danger); border-color:var(--danger); padding:3px 8px;" title="Hapus">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+                                    </button>
+                                </form>
+                                <?php else: ?>
+                                    <span style="color:var(--gray-300); font-size:0.75rem;">—</span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+
+        </div>
+    </div>
 </div>
 
 <!-- ===== MODAL KONFIRMASI KOSONGKAN HARGA ===== -->

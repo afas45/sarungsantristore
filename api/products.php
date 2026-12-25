@@ -38,6 +38,11 @@ if ($method === 'GET') {
             }
         }
         
+        ensureWarehouseSchema($db);
+        $locMap  = getLocationMap($db);
+        $whId    = (int)($locMap['WAREHOUSE'] ?? 0);
+        $shelfId = (int)($locMap['STORE_SHELF'] ?? 0);
+
         $stmt = $db->prepare("
             SELECT 
                 p.id as product_id,
@@ -49,11 +54,18 @@ if ($method === 'GET') {
                 pv.sku as variation_sku,
                 pv.variation_name,
                 pv.image as variation_image,
-                pv.stock_qty,
+                pv.stock_qty as cache_stock_qty,
+                COALESCE(ib_s.quantity, 0) as shelf_qty,
+                COALESCE(ib_s.reserved_ecommerce_qty, 0) as shelf_reserved,
+                COALESCE(ib_w.quantity, 0) as warehouse_qty,
+                COALESCE(ib_w.reserved_ecommerce_qty, 0) as warehouse_reserved,
+                GREATEST(0, COALESCE(ib_s.quantity, 0) - COALESCE(ib_s.reserved_ecommerce_qty, 0)) as stock_qty,
                 pv.base_price
             FROM products p
             JOIN product_variations pv ON pv.product_id = p.id
             LEFT JOIN categories c ON p.category_id = c.id
+            LEFT JOIN inventory_balances ib_s ON ib_s.product_variation_id = pv.id AND ib_s.location_id = $shelfId
+            LEFT JOIN inventory_balances ib_w ON ib_w.product_variation_id = pv.id AND ib_w.location_id = $whId
             $where
             ORDER BY p.name, pv.variation_name
             LIMIT $limit
@@ -86,9 +98,23 @@ if ($method === 'GET') {
         // Attach tiered prices & promo discounts
         $priceType = sanitize($_GET['price_type'] ?? 'Umum');
         foreach ($products as &$prod) {
-            $prod['is_out_of_stock'] = $prod['stock_qty'] <= 0;
+            $shelfQty = (int)($prod['shelf_qty'] ?? 0);
+            $whQty    = (int)($prod['warehouse_qty'] ?? 0);
+            $resQty   = (int)($prod['shelf_reserved'] ?? 0) + (int)($prod['warehouse_reserved'] ?? 0);
+            $posAvail = max(0, $shelfQty - (int)($prod['shelf_reserved'] ?? 0));
+            $ecomAvail = max(0, ($shelfQty + $whQty) - $resQty);
+
+            $prod['shelf_qty'] = $shelfQty;
+            $prod['warehouse_qty'] = $whQty;
+            $prod['reserved_qty'] = $resQty;
+            $prod['pos_available_qty'] = $posAvail;
+            $prod['ecommerce_available_qty'] = $ecomAvail;
+            // POS hanya boleh menjual stok Rak Toko (STORE_SHELF - reserved Rak)
+            $prod['stock_qty'] = $posAvail;
+            $prod['is_out_of_stock'] = $posAvail <= 0;
             if (!$showStockVal) {
                 $prod['stock_qty'] = null;
+                $prod['warehouse_qty'] = null;
             }
             $stmt2 = $db->prepare("SELECT pp.label, pt.name as price_type, pp.min_qty, pp.selling_price FROM product_prices pp JOIN price_types pt ON pp.price_type_id = pt.id WHERE pp.product_id = ? ORDER BY pt.name, pp.min_qty");
             $stmt2->execute([$prod['product_id']]);

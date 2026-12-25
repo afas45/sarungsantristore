@@ -107,6 +107,10 @@ $stmt->execute($params);
 $totalItems = $stmt->fetchColumn();
 $pagination = getPagination($totalItems, $page, 1000);
 
+ensureWarehouseSchema($db);
+$catLocMap = getLocationMap($db);
+$catWhId = (int)($catLocMap['WAREHOUSE'] ?? 0);
+$catShId = (int)($catLocMap['STORE_SHELF'] ?? 0);
 $soldVarSql = shopSoldQtySubquery('variation');
 
 $stmt = $db->prepare("
@@ -114,7 +118,9 @@ $stmt = $db->prepare("
         p.id, p.name, p.image AS prod_image, p.image2 AS prod_image2, p.created_at, p.discount_percent,
         p.sku AS prod_sku,
         c.name AS category_name,
-        pv.id AS var_id, pv.sku AS var_sku, pv.variation_name, pv.stock_qty, pv.image AS var_image, pv.image2 AS var_image2,
+        pv.id AS var_id, pv.sku AS var_sku, pv.variation_name,
+        (SELECT GREATEST(0, COALESCE(SUM(ib.quantity - ib.reserved_ecommerce_qty), 0)) FROM inventory_balances ib WHERE ib.product_variation_id = pv.id AND ib.location_id IN ($catWhId, $catShId)) AS stock_qty,
+        pv.image AS var_image, pv.image2 AS var_image2,
         {$soldVarSql} AS sold_qty,
         COALESCE(
             (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = '$priceType' LIMIT 1),

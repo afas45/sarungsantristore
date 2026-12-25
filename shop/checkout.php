@@ -100,8 +100,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute([$item['variation_id']]);
             $var = $stmt->fetch();
 
-            if (!$var || $var['stock_qty'] < $item['qty']) {
-                throw new Exception("Stok {$item['product_name']} tidak cukup.");
+            if (!$var) {
+                throw new Exception("Produk {$item['product_name']} tidak ditemukan.");
+            }
+            $bd = getVariationStockBreakdown($db, (int)$var['id']);
+            if ($bd['ecommerce_available_qty'] < (int)$item['qty']) {
+                throw new Exception("Stok {$item['product_name']} tidak cukup (Tersedia: {$bd['ecommerce_available_qty']}).");
             }
 
             $priceTypeUser = $_SESSION['price_type_name'] ?? 'Umum';
@@ -186,7 +190,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = $db->prepare("INSERT INTO sale_details (sale_id, product_variation_id, product_name, variation_name, qty, unit_price) VALUES (?,?,?,?,?,?)");
             $stmt->execute([$saleId, $pi['variation_id'], $pi['product_name'], $pi['variation_name'], $pi['qty'], $pi['unit_price']]);
 
-            $db->prepare("UPDATE product_variations SET stock_qty = stock_qty - ? WHERE id = ?")->execute([$pi['qty'], $pi['variation_id']]);
+            // Reservasi stok E-Commerce (prioritas WAREHOUSE dulu, lalu STORE_SHELF)
+            ecommerceReserveStock($db, (int)$saleId, (int)$pi['variation_id'], (int)$pi['qty'], $invoiceNumber, $customerId ?: null, "Reservasi checkout E-Commerce #$invoiceNumber");
 
             // Sinkronisasi stok SKU induk
             $pidStmt = $db->prepare("SELECT product_id FROM product_variations WHERE id = ?");
