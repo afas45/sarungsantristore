@@ -212,8 +212,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajax_
     try {
         if ($existingVar) {
             $oldImg = $existingVar[$slotCol] ?? '';
-            $db->prepare("UPDATE product_variations SET {$slotCol} = ? WHERE id = ? AND product_id = ?")
+            $db->prepare("UPDATE product_variations SET {$slotCol} = ?, is_active = 1 WHERE id = ? AND product_id = ?")
                ->execute([$upload['path'], $existingVar['id'], $productId]);
+            ensureWarehouseSchema($db);
+            ensureVariationBalances($db, (int)$existingVar['id']);
             if (!empty($oldImg) && $oldImg !== $upload['path']) {
                 deleteUploadedFile($oldImg);
             }
@@ -240,7 +242,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajax_
                 if ($varName === '') $varName = $sku;
             }
 
-            $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, {$slotCol}, stock_qty, base_price) VALUES (?, ?, ?, ?, 0, ?)")
+            $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, {$slotCol}, stock_qty, base_price, is_active) VALUES (?, ?, ?, ?, 0, ?, 1)")
                ->execute([$productId, $sku, $varName, $upload['path'], $product['base_price']]);
             $newVarId = (int)$db->lastInsertId();
 
@@ -328,7 +330,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         
         try {
-            $stmt = $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, image, image2, image3, stock_qty, base_price) VALUES (?, ?, ?, ?, ?, ?, 0, ?)");
+            $stmt = $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, image, image2, image3, stock_qty, base_price, is_active) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1)");
             $stmt->execute([$productId, $sku, $variation_name ?: null, $imgPaths['var_image'], $imgPaths['var_image2'], $imgPaths['var_image3'], $product['base_price']]);
             $newVarId = (int)$db->lastInsertId();
             

@@ -133,6 +133,10 @@ if ($action === 'upload_csv') {
     $successCount = 0;
     $skipCount = 0;
     $errorCount = 0;
+
+    if (function_exists('ensureWarehouseSchema')) {
+        ensureWarehouseSchema($db);
+    }
     
     try {
         $db->beginTransaction();
@@ -327,9 +331,21 @@ if ($action === 'upload_csv') {
                     $varId = $varCheck->fetchColumn();
                     if ($varId) {
                         $varUpdate->execute([$stock, $basePrice, $varId]);
+                        $db->prepare("UPDATE product_variations SET is_active = 1 WHERE id = ?")->execute([$varId]);
                     } else {
                         $varInsert->execute([$productId, $sku, $stock, $basePrice]);
                         $varId = $db->lastInsertId();
+                    }
+                    if (function_exists('ensureVariationBalances')) {
+                        ensureVariationBalances($db, (int)$varId);
+                        $bd = getVariationStockBreakdown($db, (int)$varId);
+                        $curTot = (int)$bd['warehouse_qty'] + (int)$bd['shelf_qty'];
+                        $diff = $stock - $curTot;
+                        if ($diff !== 0) {
+                            applyManualStockDelta($db, (int)$varId, $diff, 'CSV-PROD-' . $sku, $_SESSION['user_id'] ?? null, 'Import CSV produk');
+                        } else {
+                            syncVariationStockCache($db, (int)$varId);
+                        }
                     }
                     
                     // Check Product Price
@@ -485,13 +501,19 @@ if ($action === 'upload_csv') {
                     throw new Exception('ID Produk tidak ditentukan.');
                 }
                 
-                $varCheck = $db->prepare("SELECT id FROM product_variations WHERE sku = ? AND product_id = ?");
-                $varInsert = $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, stock_qty) VALUES (?, ?, ?, ?)");
-                $varUpdate = $db->prepare("UPDATE product_variations SET variation_name = ?, stock_qty = ? WHERE id = ?");
+                $varCheck = $db->prepare("SELECT id FROM product_variations WHERE LOWER(TRIM(sku)) = LOWER(TRIM(?)) AND product_id = ?");
+                $varInsert = $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, stock_qty, is_active) VALUES (?, ?, ?, 0, 1)");
+                $varUpdate = $db->prepare("UPDATE product_variations SET variation_name = ?, is_active = 1 WHERE id = ?");
                 
                 $tierCheck = $db->prepare("SELECT id FROM tiered_prices WHERE product_variation_id = ? AND min_qty = ? AND price_type_id = ?");
                 $tierInsert = $db->prepare("INSERT INTO tiered_prices (product_variation_id, label, price_type_id, min_qty, selling_price) VALUES (?, ?, ?, ?, ?)");
                 $tierUpdate = $db->prepare("UPDATE tiered_prices SET label = ?, selling_price = ? WHERE id = ?");
+
+                $ppUpsert = $db->prepare("
+                    INSERT INTO product_prices (product_id, label, price_type_id, min_qty, selling_price)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE selling_price = VALUES(selling_price)
+                ");
                 
                 while (($data = fgetcsv($handle, 1000, $delimiter)) !== FALSE) {
                     if (count($data) < 6 || empty(trim($data[0]))) continue;
@@ -499,7 +521,7 @@ if ($action === 'upload_csv') {
                     
                     $sku = trim($data[0]);
                     $varName = trim($data[1]);
-                    $stock = (int)str_replace(',', '', $data[2] ?? '0');
+                    $stock = max(0, (int)str_replace(',', '', $data[2] ?? '0'));
                     $priceType = trim($data[3]);
                     if (empty($priceType)) $priceType = 'Umum';
                     $minQty = (int)str_replace(',', '', $data[4] ?? '1');
@@ -509,12 +531,27 @@ if ($action === 'upload_csv') {
                     // Check if variation exists
                     $varCheck->execute([$sku, $productId]);
                     if ($var = $varCheck->fetch()) {
-                        $varUpdate->execute([$varName, $stock, $var['id']]);
-                        $varId = $var['id'];
+                        $varUpdate->execute([$varName ?: null, $var['id']]);
+                        $varId = (int)$var['id'];
                     } else {
-                        // Insert variation
-                        $varInsert->execute([$productId, $sku, $varName ?: null, $stock]);
-                        $varId = $db->lastInsertId();
+                        // Insert variation (aktif secara eksplisit)
+                        $varInsert->execute([$productId, $sku, $varName ?: null]);
+                        $varId = (int)$db->lastInsertId();
+                    }
+
+                    // Sinkronkan saldo stok ke sistem Gudang (penambahan masuk ke WAREHOUSE)
+                    if (function_exists('ensureVariationBalances')) {
+                        ensureVariationBalances($db, $varId);
+                        $bd = getVariationStockBreakdown($db, $varId);
+                        $curTot = (int)$bd['warehouse_qty'] + (int)$bd['shelf_qty'];
+                        $diff = $stock - $curTot;
+                        if ($diff !== 0) {
+                            applyManualStockDelta($db, $varId, $diff, 'CSV-VAR-' . $sku, $_SESSION['user_id'] ?? null, 'Import CSV varian');
+                        } else {
+                            syncVariationStockCache($db, $varId);
+                        }
+                    } else {
+                        $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")->execute([$stock, $varId]);
                     }
                     
                     // Check if tiered price exists
@@ -530,15 +567,19 @@ if ($action === 'upload_csv') {
                     
                     $tierCheck->execute([$varId, $minQty, $priceTypeId]);
                     $tier = $tierCheck->fetch();
+                    $label = ($minQty == 1) ? 'Ecer' : 'Grosir';
                     
                     if ($tier) {
                         // Update tiered price
-                        $label = ($minQty == 1) ? 'Eceran' : 'Grosir';
                         $tierUpdate->execute([$label, $sellingPrice, $tier['id']]);
                     } else {
                         // Insert tiered price
-                        $label = ($minQty == 1) ? 'Eceran' : 'Grosir';
                         $tierInsert->execute([$varId, $label, $priceTypeId, $minQty, $sellingPrice]);
+                    }
+
+                    // Sinkronkan juga ke product_prices agar produk & varian langsung muncul di E-Commerce
+                    if ($sellingPrice > 0) {
+                        $ppUpsert->execute([$productId, $label, (int)$priceTypeId, $minQty, $sellingPrice]);
                     }
                     
                     $successCount++;
@@ -551,7 +592,9 @@ if ($action === 'upload_csv') {
         flashMessage('success', "Import selesai. Berhasil: $successCount, Dilewati: $skipCount, Gagal: $errorCount");
         
     } catch (Exception $e) {
-        $db->rollBack();
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
         flashMessage('error', 'Terjadi kesalahan sistem: ' . $e->getMessage());
     }
     

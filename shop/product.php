@@ -39,7 +39,7 @@ if (!$product || ($product['online_visibility'] ?? 'show') === 'hide') {
 // Fetch variations with sold qty and E-Commerce available stock (Rak Toko + Gudang - Reservasi)
 ensureWarehouseSchema($db);
 $soldVarSql = shopSoldQtySubquery('variation');
-$stmt = $db->prepare("SELECT pv.*, {$soldVarSql} AS sold_qty FROM product_variations pv WHERE pv.product_id = ? AND pv.is_active = 1 ORDER BY pv.id");
+$stmt = $db->prepare("SELECT pv.*, {$soldVarSql} AS sold_qty FROM product_variations pv WHERE pv.product_id = ? AND (pv.is_active = 1 OR pv.is_active IS NULL) ORDER BY pv.id");
 $stmt->execute([$productId]);
 $variations = $stmt->fetchAll();
 foreach ($variations as &$vItem) {

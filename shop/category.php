@@ -102,7 +102,7 @@ switch ($sort) {
 // Ensure in-stock products appear first is removed, so out of stock still appears on top if newer
 // $orderBy = "((SELECT COALESCE(SUM(stock_qty), 0) FROM product_variations WHERE product_id = p.id AND is_active = 1) > 0) DESC, " . $orderBy;
 
-$stmt = $db->prepare("SELECT COUNT(*) FROM product_variations pv JOIN products p ON pv.product_id = p.id LEFT JOIN categories c ON p.category_id = c.id $where AND pv.is_active = 1");
+$stmt = $db->prepare("SELECT COUNT(*) FROM product_variations pv JOIN products p ON pv.product_id = p.id LEFT JOIN categories c ON p.category_id = c.id $where AND (pv.is_active = 1 OR pv.is_active IS NULL)");
 $stmt->execute($params);
 $totalItems = (int)$stmt->fetchColumn();
 
@@ -130,7 +130,7 @@ $stmt = $db->prepare("
     FROM product_variations pv
     JOIN products p ON pv.product_id = p.id
     LEFT JOIN categories c ON p.category_id = c.id
-    $where AND pv.is_active = 1
+    $where AND (pv.is_active = 1 OR pv.is_active IS NULL)
     ORDER BY $orderBy
 ");
 $stmt->execute($params);

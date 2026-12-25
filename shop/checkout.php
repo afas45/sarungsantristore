@@ -635,6 +635,7 @@ $paymentQris = [
                                                 <div style="font-size:0.75rem; color:var(--gray-500);">Gratis — Ambil langsung di toko kami</div>
                                             </div>
                                         </label>
+                                        <!-- ===
                                         <label class="shipping-option-item" id="codOption" onclick="selectCOD()" style="margin:0;">
                                             <input type="radio" name="courier_name" value="Ongkir Bayar di Tempat (khusus J&T Express)" id="radioCOD">
                                             <div>
@@ -642,6 +643,7 @@ $paymentQris = [
                                                 <div style="font-size:0.75rem; color:var(--gray-500);">Biaya ongkir dibayar saat paket tiba</div>
                                             </div>
                                         </label>
+                                        === -->
                                         <label class="shipping-option-item" id="codCargoOption" onclick="selectCODCargo()" style="margin:0;">
                                             <input type="radio" name="courier_name" value="Ongkir Bayar di Tempat (J&T Cargo)" id="radioCODCargo">
                                             <div>

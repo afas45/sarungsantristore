@@ -77,7 +77,7 @@ $featuredProducts = $db->query("
     SELECT
         p.id, p.name, p.image AS prod_image, p.image2 AS prod_image2, p.is_featured, p.created_at, p.discount_percent,
         c.name AS category_name,
-        (SELECT GREATEST(0, COALESCE(SUM(ib.quantity - ib.reserved_ecommerce_qty), 0)) FROM inventory_balances ib JOIN product_variations pv_st ON pv_st.id = ib.product_variation_id WHERE pv_st.product_id = p.id AND pv_st.is_active = 1 AND ib.location_id IN ($mpWhId, $mpShId)) AS stock_qty,
+        (SELECT GREATEST(0, COALESCE(SUM(ib.quantity - ib.reserved_ecommerce_qty), 0)) FROM inventory_balances ib JOIN product_variations pv_st ON pv_st.id = ib.product_variation_id WHERE pv_st.product_id = p.id AND (pv_st.is_active = 1 OR pv_st.is_active IS NULL) AND ib.location_id IN ($mpWhId, $mpShId)) AS stock_qty,
         {$soldProductSql} AS sold_qty,
         COALESCE(
             (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = '$priceType' LIMIT 1),
@@ -89,7 +89,7 @@ $featuredProducts = $db->query("
     LEFT JOIN categories c ON p.category_id = c.id
     WHERE p.is_active = 1 AND p.is_featured = 1 AND p.online_visibility = 'show'
     AND (p.category_id IS NULL OR c.online_visibility = 1)
-    AND EXISTS (SELECT 1 FROM product_variations WHERE product_id = p.id AND is_active = 1)
+    AND EXISTS (SELECT 1 FROM product_variations WHERE product_id = p.id AND (is_active = 1 OR is_active IS NULL))
     ORDER BY p.created_at DESC
     LIMIT 24
 ")->fetchAll();
@@ -99,7 +99,7 @@ $latestProducts = $db->query("
     SELECT
         p.id, p.name, p.category_id, p.image AS prod_image, p.image2 AS prod_image2, p.created_at, p.discount_percent,
         c.name AS category_name,
-        (SELECT GREATEST(0, COALESCE(SUM(ib.quantity - ib.reserved_ecommerce_qty), 0)) FROM inventory_balances ib JOIN product_variations pv_st ON pv_st.id = ib.product_variation_id WHERE pv_st.product_id = p.id AND pv_st.is_active = 1 AND ib.location_id IN ($mpWhId, $mpShId)) AS stock_qty,
+        (SELECT GREATEST(0, COALESCE(SUM(ib.quantity - ib.reserved_ecommerce_qty), 0)) FROM inventory_balances ib JOIN product_variations pv_st ON pv_st.id = ib.product_variation_id WHERE pv_st.product_id = p.id AND (pv_st.is_active = 1 OR pv_st.is_active IS NULL) AND ib.location_id IN ($mpWhId, $mpShId)) AS stock_qty,
         {$soldProductSql} AS sold_qty,
         COALESCE(
             (SELECT pp2.selling_price FROM product_prices pp2 JOIN price_types pt2 ON pp2.price_type_id = pt2.id WHERE pp2.product_id = p.id AND pp2.min_qty = 1 AND pt2.name = '$priceType' LIMIT 1),
@@ -111,7 +111,7 @@ $latestProducts = $db->query("
     LEFT JOIN categories c ON p.category_id = c.id
     WHERE p.is_active = 1 AND p.online_visibility = 'show'
     AND (p.category_id IS NULL OR c.online_visibility = 1)
-    AND EXISTS (SELECT 1 FROM product_variations WHERE product_id = p.id AND is_active = 1)
+    AND EXISTS (SELECT 1 FROM product_variations WHERE product_id = p.id AND (is_active = 1 OR is_active IS NULL))
     ORDER BY p.created_at DESC
     LIMIT 18
 ")->fetchAll();
@@ -134,7 +134,7 @@ $bestSellingProducts = $db->query("
     FROM product_variations pv
     JOIN products p ON pv.product_id = p.id
     LEFT JOIN categories c ON p.category_id = c.id
-    WHERE p.is_active = 1 AND pv.is_active = 1 AND p.online_visibility = 'show' AND p.is_best_seller = 1
+    WHERE p.is_active = 1 AND (pv.is_active = 1 OR pv.is_active IS NULL) AND p.online_visibility = 'show' AND p.is_best_seller = 1
     AND (p.category_id IS NULL OR c.online_visibility = 1)
     AND (SELECT COALESCE(SUM(ib.quantity - ib.reserved_ecommerce_qty), 0) FROM inventory_balances ib WHERE ib.product_variation_id = pv.id AND ib.location_id IN ($mpWhId, $mpShId)) > 0
     ORDER BY sold_qty DESC, p.created_at DESC
