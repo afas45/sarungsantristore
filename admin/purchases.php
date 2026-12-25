@@ -189,7 +189,24 @@ $stmt->execute($params);
 $purchases = $stmt->fetchAll();
 
 $suppliers = $db->query("SELECT id, name FROM suppliers ORDER BY name")->fetchAll();
-$productsList = $db->query("SELECT id, name, sku FROM products ORDER BY name")->fetchAll();
+$productsList = $db->query("
+    SELECT p.id, p.name, p.sku,
+           COALESCE(
+               (
+                   SELECT pd.unit_cost
+                   FROM purchase_details pd
+                   JOIN purchases pu ON pu.id = pd.purchase_id
+                   WHERE pd.product_id = p.id AND pd.unit_cost > 0
+                   ORDER BY pu.date DESC, pu.id DESC, pd.id DESC
+                   LIMIT 1
+               ),
+               NULLIF(p.base_price, 0),
+               NULLIF(p.last_base_price, 0),
+               0
+           ) AS prev_cost
+    FROM products p
+    ORDER BY p.name
+")->fetchAll(PDO::FETCH_ASSOC);
 
 include INCLUDES_PATH . '/header.php';
 ?>
@@ -489,8 +506,31 @@ include INCLUDES_PATH . '/header.php';
 
 <script>
 const productsList = <?= json_encode($productsList) ?>;
+const productCostMap = {};
+productsList.forEach(p => {
+    productCostMap[String(p.id)] = Math.round(parseFloat(p.prev_cost) || 0);
+});
 let itemGlobalIndex = 0;
 let editPoItemIndex = 0;
+
+function onPOProductChange(selectEl, productIdVal) {
+    if (!selectEl) return;
+    const row = selectEl.closest('.po-item');
+    if (!row) return;
+    const costInput = row.querySelector('.item-cost');
+    if (!costInput) return;
+
+    const pid = String(productIdVal !== undefined ? productIdVal : (selectEl.value || ''));
+    const prevCost = productCostMap[pid] || 0;
+    if (prevCost > 0) {
+        costInput.value = formatRupiahJs(prevCost);
+    } else if (pid === '') {
+        costInput.value = '';
+    } else {
+        costInput.value = '';
+    }
+    calcPoRow(costInput);
+}
 
 function initPO() {
     document.getElementById('poItemsContainer').innerHTML = '';
@@ -509,7 +549,7 @@ function addPOItem() {
         <div class="po-item po-item-row" style="display: flex; gap: 8px; align-items: flex-end; margin-bottom: 12px; width: 100%;">
             <div class="form-group po-prod-col" style="flex: 3; margin-bottom: 0; min-width:200px;">
                 <label class="form-label po-label-mobile" style="font-size:0.8rem; margin-bottom:4px; ${itemGlobalIndex > 0 ? 'display:none;' : ''}">Produk</label>
-                <select id="${selectId}" name="items[${itemGlobalIndex}][product_id]" class="form-control" required>${options}</select>
+                <select id="${selectId}" name="items[${itemGlobalIndex}][product_id]" class="form-control" onchange="onPOProductChange(this)" required>${options}</select>
             </div>
             <div class="form-group po-qty-col" style="flex: 0 0 70px; margin-bottom: 0;">
                 <label class="form-label po-label-mobile" style="font-size:0.8rem; margin-bottom:4px; ${itemGlobalIndex > 0 ? 'display:none;' : ''}">Qty</label>
@@ -517,7 +557,7 @@ function addPOItem() {
             </div>
             <div class="form-group po-price-col" style="flex: 2; margin-bottom: 0;">
                 <label class="form-label po-label-mobile" style="font-size:0.8rem; margin-bottom:4px; ${itemGlobalIndex > 0 ? 'display:none;' : ''}">Harga Beli</label>
-                <input type="text" name="items[${itemGlobalIndex}][unit_cost]" class="form-control rupiah-input item-cost" oninput="calcPoRow(this)" required>
+                <input type="text" name="items[${itemGlobalIndex}][unit_cost]" class="form-control rupiah-input item-cost" oninput="calcPoRow(this)" placeholder="Otomatis dari harga lalu" required>
             </div>
             <div class="form-group po-total-col" style="flex: 2; margin-bottom: 0;">
                 <label class="form-label po-label-mobile" style="font-size:0.8rem; margin-bottom:4px; ${itemGlobalIndex > 0 ? 'display:none;' : ''}">Total Pembelian</label>
@@ -535,7 +575,15 @@ function addPOItem() {
     
     // Initialize TomSelect
     setTimeout(() => {
-        new TomSelect(`#${selectId}`, { create: false, placeholder: '-- Pilih Produk Utama --' });
+        const selectEl = document.getElementById(selectId);
+        if (!selectEl) return;
+        new TomSelect(selectEl, {
+            create: false,
+            placeholder: '-- Pilih Produk Utama --',
+            onChange: function(val) {
+                onPOProductChange(selectEl, val);
+            }
+        });
     }, 10);
     
     itemGlobalIndex++;
@@ -553,7 +601,7 @@ function addEditPOItem(productId = '', qty = 1, unitCost = '') {
         <div class="po-item po-item-row" style="display: flex; gap: 8px; align-items: flex-end; margin-bottom: 12px; width: 100%;">
             <div class="form-group po-prod-col" style="flex: 3; margin-bottom: 0; min-width:200px;">
                 <label class="form-label po-label-mobile" style="font-size:0.8rem; margin-bottom:4px; ${editPoItemIndex > 0 ? 'display:none;' : ''}">Produk</label>
-                <select id="${selectId}" name="items[${editPoItemIndex}][product_id]" class="form-control" required>${options}</select>
+                <select id="${selectId}" name="items[${editPoItemIndex}][product_id]" class="form-control" onchange="onPOProductChange(this)" required>${options}</select>
             </div>
             <div class="form-group po-qty-col" style="flex: 0 0 70px; margin-bottom: 0;">
                 <label class="form-label po-label-mobile" style="font-size:0.8rem; margin-bottom:4px; ${editPoItemIndex > 0 ? 'display:none;' : ''}">Qty</label>
@@ -561,7 +609,7 @@ function addEditPOItem(productId = '', qty = 1, unitCost = '') {
             </div>
             <div class="form-group po-price-col" style="flex: 2; margin-bottom: 0;">
                 <label class="form-label po-label-mobile" style="font-size:0.8rem; margin-bottom:4px; ${editPoItemIndex > 0 ? 'display:none;' : ''}">Harga Beli</label>
-                <input type="text" name="items[${editPoItemIndex}][unit_cost]" class="form-control rupiah-input item-cost" value="${unitCost}" oninput="calcPoRow(this)" required>
+                <input type="text" name="items[${editPoItemIndex}][unit_cost]" class="form-control rupiah-input item-cost" value="${unitCost}" oninput="calcPoRow(this)" placeholder="Otomatis dari harga lalu" required>
             </div>
             <div class="form-group po-total-col" style="flex: 2; margin-bottom: 0;">
                 <label class="form-label po-label-mobile" style="font-size:0.8rem; margin-bottom:4px; ${editPoItemIndex > 0 ? 'display:none;' : ''}">Total Pembelian</label>
@@ -579,7 +627,15 @@ function addEditPOItem(productId = '', qty = 1, unitCost = '') {
     
     // Initialize TomSelect
     setTimeout(() => {
-        new TomSelect(`#${selectId}`, { create: false, placeholder: '-- Pilih Produk Utama --' });
+        const selectEl = document.getElementById(selectId);
+        if (!selectEl) return;
+        new TomSelect(selectEl, {
+            create: false,
+            placeholder: '-- Pilih Produk Utama --',
+            onChange: function(val) {
+                onPOProductChange(selectEl, val);
+            }
+        });
     }, 10);
     
     editPoItemIndex++;
