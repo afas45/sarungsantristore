@@ -853,7 +853,7 @@ function getCategoryIcon($name) {
             </style>
 
             <!-- Hero Banner Slider -->
-            <div class="hero-slider-wrapper" style="position: relative; overflow: hidden; border-radius: 12px; margin-bottom: 0; max-width: 100%; touch-action: pan-y; cursor: grab; aspect-ratio: 2000/800;">
+            <div class="hero-slider-wrapper" style="position: relative; overflow: hidden; border-radius: 12px; margin-bottom: 0; max-width: 100%; touch-action: pan-y; cursor: grab; aspect-ratio: 2 / 1;">
                 <div class="hero-slider" id="heroSlider" style="display: flex; transition: transform 0.5s ease-in-out; width: 300%; height: 100%; transform: translateX(0);">
                     
                     <!-- Slide 1 (With Text) -->

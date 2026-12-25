@@ -308,10 +308,26 @@ function syncParentSku($productId) {
 }
 
 /**
- * Sinkronisasi stok produk dari jumlah stok semua varian aktif.
- * SKU induk tidak lagi diubah berdasarkan jumlah varian.
+ * Sinkronisasi cache product_variations.stock_qty = WAREHOUSE + STORE_SHELF
+ * untuk seluruh varian milik produk terkait agar selalu sama dengan Monitor Stok & Gudang.
  */
 function syncProductStock($productId) {
+    $productId = (int)$productId;
+    if ($productId <= 0 || !function_exists('ensureWarehouseSchema') || !function_exists('syncVariationStockCache')) {
+        return true;
+    }
+    try {
+        $db = Database::conn();
+        ensureWarehouseSchema($db);
+        $stmt = $db->prepare("SELECT id FROM product_variations WHERE product_id = ?");
+        $stmt->execute([$productId]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $varId) {
+            ensureVariationBalances($db, (int)$varId);
+            syncVariationStockCache($db, (int)$varId);
+        }
+    } catch (Throwable $e) {
+        return false;
+    }
     return true;
 }
 

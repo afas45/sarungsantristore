@@ -96,9 +96,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $varSku = ($sku ?: 'PRD-' . $productId) . '-1';
                 $stock = (int)($_POST['stock_qty'] ?? 0);
                 
-                $stmt = $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, stock_qty, base_price) VALUES (?, ?, ?, ?, ?)");
-                $stmt->execute([$productId, $varSku, '1', $stock, $basePrice]);
-                $varId = $db->lastInsertId();
+                $stmt = $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, stock_qty, base_price) VALUES (?, ?, ?, 0, ?)");
+                $stmt->execute([$productId, $varSku, '1', $basePrice]);
+                $varId = (int)$db->lastInsertId();
+
+                ensureWarehouseSchema($db);
+                ensureVariationBalances($db, $varId);
+                if ($stock > 0) {
+                    warehouseReceipt(
+                        $db,
+                        [['variation_id' => $varId, 'qty' => $stock]],
+                        'INIT-' . $varSku,
+                        (int)($_SESSION['user_id'] ?? 0),
+                        "Stok awal produk baru: {$name}",
+                        null,
+                        'WAREHOUSE'
+                    );
+                }
                 
                 flashMessage('success', 'Produk berhasil ditambahkan. Silakan atur harga di menu Harga Produk.');
                 logActivity('Tambah', 'Produk', 'Produk: ' . $name);
@@ -238,10 +252,20 @@ if (array_key_exists($sortBy, $allowedSorts)) {
     $orderBy = "$dbField $order";
 }
 
-// Fetch products with total stock accumulated from all variations
+ensureWarehouseSchema($db);
+$prodLocMap = getLocationMap($db);
+$prodWhId   = (int)($prodLocMap['WAREHOUSE'] ?? 0);
+$prodShId   = (int)($prodLocMap['STORE_SHELF'] ?? 0);
+
+// Fetch products with total stock synced directly from warehouse + store shelf balances (same as Monitor Stok)
 $stmt = $db->prepare("
     SELECT p.*, c.name as category_name,
-    COALESCE((SELECT SUM(pv.stock_qty) FROM product_variations pv WHERE pv.product_id = p.id), 0) as total_stock,
+    COALESCE((
+        SELECT SUM(COALESCE(ib.quantity, 0))
+        FROM product_variations pv
+        LEFT JOIN inventory_balances ib ON ib.product_variation_id = pv.id AND ib.location_id IN ($prodWhId, $prodShId)
+        WHERE pv.product_id = p.id
+    ), 0) as total_stock,
     (SELECT pp.selling_price FROM product_prices pp JOIN price_types pt ON pp.price_type_id = pt.id WHERE pp.product_id = p.id AND pp.label = 'Ecer' AND pt.name = 'Umum' LIMIT 1) as selling_price_eceran,
     (SELECT COUNT(*) FROM product_variations WHERE product_id = p.id) as variation_count
     FROM products p 

@@ -82,6 +82,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect(BASE_URL . '/admin/warehouse.php?tab=receipt');
         }
 
+        if ($action === 'ajax_update_min_stock') {
+            header('Content-Type: application/json; charset=utf-8');
+            $varId    = (int)($_POST['variation_id'] ?? 0);
+            $minStock = max(0, (int)($_POST['min_stock'] ?? 0));
+            if ($varId <= 0) {
+                echo json_encode(['success' => false, 'message' => 'ID varian tidak valid.']);
+                exit;
+            }
+            ensureVariationBalances($db, $varId);
+            $db->prepare("UPDATE product_variations SET min_stock = ? WHERE id = ?")
+               ->execute([$minStock, $varId]);
+            $db->prepare("UPDATE inventory_balances SET min_stock = ? WHERE product_variation_id = ? AND location_id IN (?, ?)")
+               ->execute([$minStock, $varId, $whId, $shelfId]);
+
+            $bd = getVariationStockBreakdown($db, $varId);
+            $shelfQty = (int)$bd['shelf_qty'];
+            $whQty    = (int)$bd['warehouse_qty'];
+            $totQty   = $shelfQty + $whQty;
+            if ($shelfQty <= 0 && $whQty <= 0) {
+                $status = 'EMPTY';
+            } elseif ($shelfQty <= $minStock || $totQty <= $minStock) {
+                $status = 'CRITICAL';
+            } else {
+                $status = 'OK';
+            }
+
+            // Hitung ulang total kritis/habis untuk KPI & chip filter
+            $critCount = (int)$db->query("
+                SELECT COUNT(*) FROM (
+                    SELECT pv.id
+                    FROM product_variations pv
+                    JOIN products p ON p.id = pv.product_id
+                    LEFT JOIN inventory_balances ib_w ON ib_w.product_variation_id = pv.id AND ib_w.location_id = $whId
+                    LEFT JOIN inventory_balances ib_s ON ib_s.product_variation_id = pv.id AND ib_s.location_id = $shelfId
+                    WHERE p.is_active = 1 AND pv.is_active = 1
+                      AND (
+                          (COALESCE(ib_s.quantity, 0) <= 0 AND COALESCE(ib_w.quantity, 0) <= 0)
+                          OR COALESCE(ib_s.quantity, 0) <= COALESCE(ib_s.min_stock, pv.min_stock, 5)
+                          OR (COALESCE(ib_s.quantity, 0) + COALESCE(ib_w.quantity, 0)) <= COALESCE(ib_s.min_stock, pv.min_stock, 5)
+                      )
+                ) t
+            ")->fetchColumn();
+
+            logActivity('Edit Min Stok', 'Gudang', "Var #$varId, Min. Stok: $minStock");
+            echo json_encode([
+                'success'        => true,
+                'variation_id'   => $varId,
+                'min_stock'      => $minStock,
+                'status'         => $status,
+                'critical_count' => $critCount,
+                'message'        => "Min. stok disimpan ({$minStock}).",
+            ]);
+            exit;
+        }
+
         if ($action === 'adjust') {
             $varId    = (int)($_POST['variation_id'] ?? 0);
             $locCode  = strtoupper(sanitize($_POST['location'] ?? 'WAREHOUSE'));
@@ -101,6 +156,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect(BASE_URL . '/admin/warehouse.php?tab=adjust');
         }
     } catch (Exception $e) {
+        if (($_POST['action'] ?? '') === 'ajax_update_min_stock') {
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+            exit;
+        }
         flashMessage('error', $e->getMessage());
         redirect(BASE_URL . '/admin/warehouse.php?tab=' . urlencode($retTab));
     }
@@ -201,7 +261,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     header('Content-Disposition: attachment; filename=stok_gudang_' . date('Ymd_His') . '.csv');
     $out = fopen('php://output', 'w');
     fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
-    fputcsv($out, ['SKU', 'Produk', 'Varian', 'Kategori', 'Stok Gudang', 'Stok Rak Toko', 'Total (Rak+Gudang)', 'Reservasi E-Com', 'Tersedia POS (Rak)', 'Tersedia E-Com', 'Rusak/Retur', 'Status']);
+    fputcsv($out, ['SKU', 'Produk', 'Varian', 'Kategori', 'Stok Gudang', 'Stok Rak Toko', 'Total (Rak+Gudang)', 'Min. Stok', 'Reservasi E-Com', 'Tersedia POS (Rak)', 'Tersedia E-Com', 'Rusak/Retur', 'Status']);
     foreach ($filteredStocks as $r) {
         fputcsv($out, [
             $r['variation_sku'],
@@ -211,6 +271,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
             $r['warehouse_qty'],
             $r['shelf_qty'],
             $r['total_sellable'],
+            $r['min_stock'],
             $r['reserved_qty'],
             $r['pos_available'],
             $r['ecom_available'],
@@ -577,7 +638,7 @@ include INCLUDES_PATH . '/header.php';
         </div>
         <div class="stat-info">
             <div class="stat-label">Perlu Restock</div>
-            <div class="stat-value"><?= number_format($totals['critical']) ?></div>
+            <div class="stat-value" id="whCriticalStatVal"><?= number_format($totals['critical']) ?></div>
             <div class="stat-change">varian kritis / habis</div>
         </div>
     </div>
@@ -618,7 +679,7 @@ include INCLUDES_PATH . '/header.php';
         <div class="wh-seg">
             <?php $sBase = '?tab=stocks&search=' . urlencode($search); ?>
             <a href="<?= $sBase ?>" class="<?= $statusF === '' ? 'active' : '' ?>">Semua</a>
-            <a href="<?= $sBase ?>&status=low" class="danger <?= $statusF === 'low' ? 'active' : '' ?>">Kritis (<?= $totals['critical'] ?>)</a>
+            <a href="<?= $sBase ?>&status=low" class="danger <?= $statusF === 'low' ? 'active' : '' ?>">Kritis (<span id="whCriticalChipCount"><?= $totals['critical'] ?></span>)</a>
             <a href="<?= $sBase ?>&status=ok" class="<?= $statusF === 'ok' ? 'active' : '' ?>">Aman</a>
         </div>
     </form>
@@ -648,11 +709,12 @@ include INCLUDES_PATH . '/header.php';
             <thead>
                 <tr>
                     <th>Produk</th>
-                    <th style="text-align:center; width:110px;">Gudang</th>
-                    <th style="text-align:center; width:110px;">Rak Toko</th>
-                    <th style="text-align:center; width:110px;">Total</th>
-                    <th style="text-align:center; width:110px;">Status</th>
-                    <th style="text-align:right; width:145px;">Aksi</th>
+                    <th style="text-align:center; width:100px;">Gudang</th>
+                    <th style="text-align:center; width:100px;">Rak Toko</th>
+                    <th style="text-align:center; width:100px;">Total</th>
+                    <th style="text-align:center; width:105px;">Min. Stok</th>
+                    <th style="text-align:center; width:100px;">Status</th>
+                    <th style="text-align:right; width:140px;">Aksi</th>
                 </tr>
             </thead>
             <tbody>
@@ -690,6 +752,20 @@ include INCLUDES_PATH . '/header.php';
                             <?php endif; ?>
                         </td>
                         <td style="text-align:center; white-space:nowrap;">
+                            <div style="display:inline-flex; align-items:center; gap:4px; justify-content:center;">
+                                <input type="number"
+                                       class="form-control wh-min-stock-input"
+                                       min="0"
+                                       value="<?= $row['min_stock'] ?>"
+                                       data-var-id="<?= $row['variation_id'] ?>"
+                                       data-orig="<?= $row['min_stock'] ?>"
+                                       title="Ubah batas stok minimal lalu tekan Enter atau klik di luar"
+                                       style="width:64px; padding:4px 6px; text-align:center; font-weight:700; font-size:0.82rem; font-variant-numeric:tabular-nums;"
+                                       onchange="saveWhMinStock(this)"
+                                       onkeydown="if(event.key==='Enter'){event.preventDefault(); this.blur();}">
+                            </div>
+                        </td>
+                        <td style="text-align:center; white-space:nowrap;" id="whStatusCell_<?= $row['variation_id'] ?>">
                             <?php if ($row['status'] === 'EMPTY'): ?>
                                 <span class="badge badge-danger">Habis</span>
                             <?php elseif ($row['status'] === 'CRITICAL'): ?>
@@ -1054,6 +1130,76 @@ function escH(s) {
 
 function getVarById(id) {
     return whVariants.find(v => Number(v.variation_id) === Number(id)) || null;
+}
+
+// === INLINE EDIT MIN. STOK ===
+async function saveWhMinStock(input) {
+    if (!input) return;
+    const varId = parseInt(input.dataset.varId, 10) || 0;
+    const orig  = parseInt(input.dataset.orig, 10) || 0;
+    const val   = Math.max(0, parseInt(input.value, 10) || 0);
+    input.value = val;
+    if (varId <= 0 || val === orig) return;
+
+    input.disabled = true;
+    input.style.opacity = '0.6';
+
+    const fd = new FormData();
+    fd.append('action', 'ajax_update_min_stock');
+    fd.append('variation_id', String(varId));
+    fd.append('min_stock', String(val));
+
+    try {
+        const resp = await fetch('<?= BASE_URL ?>/admin/warehouse.php', {
+            method: 'POST',
+            body: fd,
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        const data = await resp.json();
+        if (!data.success) throw new Error(data.message || 'Gagal menyimpan');
+
+        input.dataset.orig = String(data.min_stock);
+        input.style.borderColor = '#16a34a';
+        input.style.background = '#f0fdf4';
+        setTimeout(() => {
+            input.style.borderColor = '';
+            input.style.background = '';
+        }, 1200);
+
+        const cell = document.getElementById('whStatusCell_' + varId);
+        if (cell) {
+            if (data.status === 'EMPTY') {
+                cell.innerHTML = '<span class="badge badge-danger">Habis</span>';
+            } else if (data.status === 'CRITICAL') {
+                cell.innerHTML = '<span class="badge badge-warning">Kritis</span>';
+            } else {
+                cell.innerHTML = '<span class="badge badge-success">Aman</span>';
+            }
+        }
+        const statEl = document.getElementById('whCriticalStatVal');
+        if (statEl && data.critical_count !== undefined) {
+            statEl.textContent = Number(data.critical_count).toLocaleString('id-ID');
+        }
+        const chipEl = document.getElementById('whCriticalChipCount');
+        if (chipEl && data.critical_count !== undefined) {
+            chipEl.textContent = data.critical_count;
+        }
+        if (typeof showToast === 'function') {
+            showToast(data.message || 'Min. stok diperbarui.', 'success');
+        }
+    } catch (err) {
+        input.value = orig;
+        input.style.borderColor = '#dc2626';
+        setTimeout(() => { input.style.borderColor = ''; }, 1500);
+        if (typeof showToast === 'function') {
+            showToast('Gagal menyimpan Min. Stok: ' + err.message, 'error');
+        } else {
+            alert('Gagal menyimpan Min. Stok: ' + err.message);
+        }
+    } finally {
+        input.disabled = false;
+        input.style.opacity = '';
+    }
 }
 
 function buildVarOptions(selectedId = 0) {

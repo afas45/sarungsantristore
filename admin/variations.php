@@ -240,19 +240,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajax_
                 if ($varName === '') $varName = $sku;
             }
 
-            $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, {$slotCol}, stock_qty, base_price) VALUES (?, ?, ?, ?, ?, ?)")
-               ->execute([$productId, $sku, $varName, $upload['path'], $defaultQty, $product['base_price']]);
+            $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, {$slotCol}, stock_qty, base_price) VALUES (?, ?, ?, ?, 0, ?)")
+               ->execute([$productId, $sku, $varName, $upload['path'], $product['base_price']]);
             $newVarId = (int)$db->lastInsertId();
 
-            // Sinkronkan saldo gudang & log stok awal
-            if (function_exists('ensureVariationBalances')) {
-                ensureVariationBalances($db, $newVarId);
-            }
-            syncProductStock($productId);
+            // Stok awal dari import massal masuk ke Gudang (WAREHOUSE)
+            $userId = getCurrentUser()['id'] ?? null;
+            ensureWarehouseSchema($db);
+            ensureVariationBalances($db, $newVarId);
 
             if ($defaultQty > 0) {
-                $userId = getCurrentUser()['id'] ?? null;
-                $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, 0, ?, 'restok', 'Import massal varian & foto', ?)")
+                warehouseReceipt(
+                    $db,
+                    [['variation_id' => $newVarId, 'qty' => $defaultQty]],
+                    'IMP-VAR-' . $sku,
+                    $userId ? (int)$userId : null,
+                    'Stok awal import massal varian & foto',
+                    null,
+                    'WAREHOUSE'
+                );
+                $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, 0, ?, 'restok', 'Import massal varian & foto (Gudang)', ?)")
                    ->execute([$newVarId, $defaultQty, $defaultQty, $userId]);
             }
 
@@ -321,21 +328,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         
         try {
-            $stmt = $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, image, image2, image3, stock_qty, base_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-            $stmt->execute([$productId, $sku, $variation_name ?: null, $imgPaths['var_image'], $imgPaths['var_image2'], $imgPaths['var_image3'], $stock_qty, $product['base_price']]);
-            $newVarId = $db->lastInsertId();
+            $stmt = $db->prepare("INSERT INTO product_variations (product_id, sku, variation_name, image, image2, image3, stock_qty, base_price) VALUES (?, ?, ?, ?, ?, ?, 0, ?)");
+            $stmt->execute([$productId, $sku, $variation_name ?: null, $imgPaths['var_image'], $imgPaths['var_image2'], $imgPaths['var_image3'], $product['base_price']]);
+            $newVarId = (int)$db->lastInsertId();
             
-            // Sinkronisasi stok SKU induk
-            syncProductStock($productId);
+            // Stok awal varian baru masuk ke Gudang (WAREHOUSE)
+            $userId = getCurrentUser()['id'] ?? null;
+            ensureWarehouseSchema($db);
+            ensureVariationBalances($db, $newVarId);
             
-            // Log stok masuk awal
             if ($stock_qty > 0) {
-                $userId = getCurrentUser()['id'] ?? null;
+                warehouseReceipt(
+                    $db,
+                    [['variation_id' => $newVarId, 'qty' => $stock_qty]],
+                    'VAR-INIT-' . $sku,
+                    $userId ? (int)$userId : null,
+                    'Stok awal varian baru',
+                    null,
+                    'WAREHOUSE'
+                );
                 $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                   ->execute([$newVarId, $stock_qty, 0, $stock_qty, 'restok', 'Stok awal varian baru', $userId]);
+                   ->execute([$newVarId, $stock_qty, 0, $stock_qty, 'restok', 'Stok awal varian baru (Gudang)', $userId]);
             }
             
-            flashMessage('success', 'Varian "' . htmlspecialchars($variation_name ?: $sku) . '" berhasil ditambahkan.');
+            flashMessage('success', 'Varian "' . htmlspecialchars($variation_name ?: $sku) . '" berhasil ditambahkan.' . ($stock_qty > 0 ? ' Stok awal masuk ke Gudang.' : ''));
         } catch (PDOException $e) {
             if ($e->getCode() == '23000') {
                 flashMessage('error', 'Gagal! SKU "' . htmlspecialchars($sku) . '" sudah digunakan.');
@@ -389,20 +405,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         try {
-            $stmt = $db->prepare("UPDATE product_variations SET sku=?, variation_name=?, image=?, image2=?, image3=?, stock_qty=? WHERE id=? AND product_id=?");
-            $stmt->execute([$sku, $variation_name ?: null, $finalImg, $finalImg2, $finalImg3, $new_stock, $id, $productId]);
+            $stmt = $db->prepare("UPDATE product_variations SET sku=?, variation_name=?, image=?, image2=?, image3=? WHERE id=? AND product_id=?");
+            $stmt->execute([$sku, $variation_name ?: null, $finalImg, $finalImg2, $finalImg3, $id, $productId]);
             
-            // Sinkronisasi stok SKU induk
-            syncProductStock($productId);
+            ensureWarehouseSchema($db);
+            ensureVariationBalances($db, $id);
+            $bdOld = getVariationStockBreakdown($db, $id);
+            $oldTotal = (int)$bdOld['warehouse_qty'] + (int)$bdOld['shelf_qty'];
+            $diff = $new_stock - $oldTotal;
             
-            // Log stok change
-            if ($new_stock !== $oldStock) {
-                $diff = $new_stock - $oldStock;
-                $type = $diff > 0 ? 'adjustment' : 'adjustment';
-                $note = sanitize($_POST['stock_note'] ?? 'Edit manual stok');
+            // Log & terapkan perubahan stok (penambahan masuk ke Gudang, pengurangan kurangi Gudang dulu lalu Rak)
+            if ($diff !== 0) {
+                $note = sanitize($_POST['stock_note'] ?? ($diff > 0 ? 'Penambahan stok manual (Gudang)' : 'Pengurangan stok manual'));
                 $userId = getCurrentUser()['id'] ?? null;
-                $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                   ->execute([$id, $diff, $oldStock, $new_stock, $type, $note, $userId]);
+                $res = applyManualStockDelta($db, $id, $diff, 'VAR-EDIT-' . $id . '-' . time(), $userId ? (int)$userId : null, $note);
+                if ($res['delta'] !== 0) {
+                    $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                       ->execute([$id, $res['delta'], $res['before'], $res['after'], $res['delta'] > 0 ? 'restok' : 'adjustment', $note, $userId]);
+                }
+            } else {
+                syncVariationStockCache($db, $id);
             }
             
             flashMessage('success', 'Varian berhasil diperbarui.');
@@ -416,63 +438,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     if ($action === 'quick_stock') {
-        // Quick add/subtract stock for a variant
+        // Quick add/subtract stock for a variant (penambahan masuk ke Gudang)
         $var_id = (int)$_POST['var_id'];
         $qty_change = (int)$_POST['qty_change'];
         $change_type = in_array($_POST['change_type'] ?? '', ['restok', 'penjualan', 'adjustment']) ? $_POST['change_type'] : 'adjustment';
         $note = sanitize($_POST['note'] ?? '');
-        
-        $stmt = $db->prepare("SELECT stock_qty FROM product_variations WHERE id = ? AND product_id = ?");
-        $stmt->execute([$var_id, $productId]);
-        $oldStock = (int)$stmt->fetchColumn();
-        $newStock = max(0, $oldStock + $qty_change);
-        
-        $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ? AND product_id = ?")
-           ->execute([$newStock, $var_id, $productId]);
-        
-        // Sinkronisasi stok SKU induk
-        syncProductStock($productId);
-        
         $userId = getCurrentUser()['id'] ?? null;
-        $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-           ->execute([$var_id, $qty_change, $oldStock, $newStock, $change_type, $note ?: 'Perubahan stok manual', $userId]);
         
-        flashMessage('success', 'Stok berhasil diperbarui: ' . $oldStock . ' → ' . $newStock . ' pcs');
+        $stmt = $db->prepare("SELECT id FROM product_variations WHERE id = ? AND product_id = ?");
+        $stmt->execute([$var_id, $productId]);
+        if ($stmt->fetchColumn()) {
+            $res = applyManualStockDelta(
+                $db,
+                $var_id,
+                $qty_change,
+                'VAR-QS-' . $var_id . '-' . time(),
+                $userId ? (int)$userId : null,
+                $note ?: ($qty_change > 0 ? 'Penambahan stok manual ke Gudang' : 'Pengurangan stok manual')
+            );
+            $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
+               ->execute([$var_id, $res['delta'], $res['before'], $res['after'], $change_type, $note ?: 'Perubahan stok manual (Gudang)', $userId]);
+            flashMessage('success', 'Stok berhasil diperbarui: ' . $res['before'] . ' → ' . $res['after'] . ' pcs' . ($qty_change > 0 ? ' (masuk ke Gudang)' : ''));
+        }
     }
     
     if ($action === 'bulk_stock') {
-        // Bulk distribute stock to multiple variants
+        // Bulk distribute stock to multiple variants (penambahan masuk ke Gudang)
         $varStocks = $_POST['bulk_stock'] ?? [];
         $bulkNote = sanitize($_POST['bulk_note'] ?? 'Restok massal');
         $userId = getCurrentUser()['id'] ?? null;
         $updated = 0;
+        $batchRef = 'VAR-BULK-' . date('Ymd-His');
         
         foreach ($varStocks as $varId => $qty) {
             $varId = (int)$varId;
             $qty = (int)$qty;
+            if ($qty === 0) continue;
             
             // Verify variant belongs to this product
-            $stmt = $db->prepare("SELECT stock_qty FROM product_variations WHERE id = ? AND product_id = ?");
+            $stmt = $db->prepare("SELECT id FROM product_variations WHERE id = ? AND product_id = ?");
             $stmt->execute([$varId, $productId]);
-            $oldStock = $stmt->fetchColumn();
-            if ($oldStock === false) continue;
+            if (!$stmt->fetchColumn()) continue;
             
-            $oldStock = (int)$oldStock;
-            $newStock = max(0, $oldStock + $qty);
-            
-            if ($qty != 0) {
-                $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")
-                   ->execute([$newStock, $varId]);
+            $res = applyManualStockDelta(
+                $db,
+                $varId,
+                $qty,
+                $batchRef,
+                $userId ? (int)$userId : null,
+                $bulkNote . ($qty > 0 ? ' (Gudang)' : '')
+            );
+            if ($res['delta'] !== 0) {
                 $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                   ->execute([$varId, $qty, $oldStock, $newStock, 'restok', $bulkNote, $userId]);
+                   ->execute([$varId, $res['delta'], $res['before'], $res['after'], 'restok', $bulkNote . ($qty > 0 ? ' (Gudang)' : ''), $userId]);
                 $updated++;
             }
         }
         
-        // Sinkronisasi stok SKU induk setelah bulk update
-        syncProductStock($productId);
-        
-        flashMessage('success', "Stok massal berhasil diperbarui untuk $updated varian.");
+        flashMessage('success', "Stok massal berhasil diperbarui untuk $updated varian (penambahan masuk ke Gudang).");
     }
     
     if ($action === 'delete_variation') {
@@ -562,31 +585,100 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flashMessage('error', "Jumlah distribusi ($totalDistribusi) melebihi stok varian sumber ($sourceStock).");
             } else {
                 try {
+                    ensureWarehouseSchema($db);
                     $db->beginTransaction();
                     
-                    // Kurangi stok sumber
+                    $distRef = 'DIST-' . date('Ymd-His');
+                    $locMap = getLocationMap($db);
+                    $whId = (int)$locMap['WAREHOUSE'];
+                    $shId = (int)$locMap['STORE_SHELF'];
+                    
+                    ensureVariationBalances($db, $sourceVarId);
+                    $srcLocked = lockVariationBalances($db, $sourceVarId, [$whId, $shId]);
+                    $srcWh = (int)$srcLocked[$whId]['quantity'];
+                    $srcSh = (int)$srcLocked[$shId]['quantity'];
+                    $srcWhAvail = max(0, $srcWh - (int)$srcLocked[$whId]['reserved_ecommerce_qty']);
+                    $srcShAvail = max(0, $srcSh - (int)$srcLocked[$shId]['reserved_ecommerce_qty']);
+                    $sourceStock = $srcWh + $srcSh;
+                    if ($totalDistribusi > ($srcWhAvail + $srcShAvail)) {
+                        throw new Exception("Stok tersedia (di luar reservasi E-Commerce) tidak mencukupi untuk bongkar seri.");
+                    }
+                    
+                    // Kurangi dari sumber (prioritas Gudang dulu, lalu Rak Toko)
+                    $takeFromWh = min($totalDistribusi, $srcWhAvail);
+                    $takeFromSh = $totalDistribusi - $takeFromWh;
+                    if ($takeFromWh > 0) {
+                        $afterSrcWh = $srcWh - $takeFromWh;
+                        $db->prepare("UPDATE inventory_balances SET quantity = ? WHERE id = ?")->execute([$afterSrcWh, $srcLocked[$whId]['id']]);
+                        logStockMovement($db, [
+                            'product_id' => $productId, 'product_variation_id' => $sourceVarId,
+                            'movement_type' => 'ADJUSTMENT', 'quantity' => $takeFromWh,
+                            'source_location_id' => $whId, 'destination_location_id' => null,
+                            'before_source_qty' => $srcWh, 'after_source_qty' => $afterSrcWh,
+                            'reference_code' => $distRef, 'notes' => "Bongkar seri ke varian spesifik. $note", 'created_by' => $userId,
+                        ]);
+                    }
+                    if ($takeFromSh > 0) {
+                        $afterSrcSh = $srcSh - $takeFromSh;
+                        $db->prepare("UPDATE inventory_balances SET quantity = ? WHERE id = ?")->execute([$afterSrcSh, $srcLocked[$shId]['id']]);
+                        logStockMovement($db, [
+                            'product_id' => $productId, 'product_variation_id' => $sourceVarId,
+                            'movement_type' => 'ADJUSTMENT', 'quantity' => $takeFromSh,
+                            'source_location_id' => $shId, 'destination_location_id' => null,
+                            'before_source_qty' => $srcSh, 'after_source_qty' => $afterSrcSh,
+                            'reference_code' => $distRef, 'notes' => "Bongkar seri ke varian spesifik. $note", 'created_by' => $userId,
+                        ]);
+                    }
+                    syncVariationStockCache($db, $sourceVarId);
                     $newSourceStock = $sourceStock - $totalDistribusi;
-                    $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")
-                       ->execute([$newSourceStock, $sourceVarId]);
                     $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
                        ->execute([$sourceVarId, -$totalDistribusi, $sourceStock, $newSourceStock, 'restok', "Bongkar seri: -$totalDistribusi pcs ke varian spesifik. $note", $userId]);
                     
-                    // Tambah stok ke masing-masing target
+                    // Tambah stok ke masing-masing target (diprioritaskan ke Gudang agar stok hasil bongkar rapi)
+                    $remWh = $takeFromWh;
                     foreach ($validItems as $targetId => $info) {
-                        $newTargetStock = $info['old_stock'] + $info['qty'];
-                        $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")
-                           ->execute([$newTargetStock, $targetId]);
+                        ensureVariationBalances($db, $targetId);
+                        $tLocked = lockVariationBalances($db, $targetId, [$whId, $shId]);
+                        $tWh = (int)$tLocked[$whId]['quantity'];
+                        $tSh = (int)$tLocked[$shId]['quantity'];
+                        $tBefore = $tWh + $tSh;
+                        
+                        $addWh = min($info['qty'], $remWh);
+                        $remWh -= $addWh;
+                        $addSh = $info['qty'] - $addWh;
+                        
+                        if ($addWh > 0) {
+                            $afterTWh = $tWh + $addWh;
+                            $db->prepare("UPDATE inventory_balances SET quantity = ? WHERE id = ?")->execute([$afterTWh, $tLocked[$whId]['id']]);
+                            logStockMovement($db, [
+                                'product_id' => $productId, 'product_variation_id' => $targetId,
+                                'movement_type' => 'ADJUSTMENT', 'quantity' => $addWh,
+                                'source_location_id' => null, 'destination_location_id' => $whId,
+                                'before_dest_qty' => $tWh, 'after_dest_qty' => $afterTWh,
+                                'reference_code' => $distRef, 'notes' => "Hasil bongkar seri \"$sourceName\". $note", 'created_by' => $userId,
+                            ]);
+                        }
+                        if ($addSh > 0) {
+                            $afterTSh = $tSh + $addSh;
+                            $db->prepare("UPDATE inventory_balances SET quantity = ? WHERE id = ?")->execute([$afterTSh, $tLocked[$shId]['id']]);
+                            logStockMovement($db, [
+                                'product_id' => $productId, 'product_variation_id' => $targetId,
+                                'movement_type' => 'ADJUSTMENT', 'quantity' => $addSh,
+                                'source_location_id' => null, 'destination_location_id' => $shId,
+                                'before_dest_qty' => $tSh, 'after_dest_qty' => $afterTSh,
+                                'reference_code' => $distRef, 'notes' => "Hasil bongkar seri \"$sourceName\". $note", 'created_by' => $userId,
+                            ]);
+                        }
+                        syncVariationStockCache($db, $targetId);
+                        $newTargetStock = $tBefore + $info['qty'];
                         $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-                           ->execute([$targetId, $info['qty'], $info['old_stock'], $newTargetStock, 'restok', "Distribusi dari varian \"$sourceName\": +{$info['qty']} pcs. $note", $userId]);
+                           ->execute([$targetId, $info['qty'], $tBefore, $newTargetStock, 'restok', "Distribusi dari varian \"$sourceName\": +{$info['qty']} pcs. $note", $userId]);
                     }
-                    
-                    // Sinkronisasi stok SKU induk
-                    syncProductStock($productId);
                     
                     $db->commit();
                     flashMessage('success', "Berhasil mendistribusikan $totalDistribusi pcs dari varian \"$sourceName\" ke " . count($validItems) . " varian.");
                 } catch (Exception $e) {
-                    $db->rollBack();
+                    if ($db->inTransaction()) $db->rollBack();
                     flashMessage('error', 'Gagal mendistribusikan stok: ' . $e->getMessage());
                 }
             }
@@ -597,9 +689,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // =============================================
-// FETCH VARIATIONS
+// FETCH VARIATIONS (stok disinkronkan dari Gudang + Rak Toko)
 // =============================================
-$stmt = $db->prepare("SELECT * FROM product_variations WHERE product_id = ? ORDER BY id");
+ensureWarehouseSchema($db);
+$varLocMap = getLocationMap($db);
+$varWhId   = (int)($varLocMap['WAREHOUSE'] ?? 0);
+$varShId   = (int)($varLocMap['STORE_SHELF'] ?? 0);
+
+$stmt = $db->prepare("
+    SELECT pv.*,
+           COALESCE(ib_w.quantity, 0) AS warehouse_qty,
+           COALESCE(ib_s.quantity, 0) AS shelf_qty,
+           (COALESCE(ib_w.quantity, 0) + COALESCE(ib_s.quantity, 0)) AS stock_qty
+    FROM product_variations pv
+    LEFT JOIN inventory_balances ib_w ON ib_w.product_variation_id = pv.id AND ib_w.location_id = $varWhId
+    LEFT JOIN inventory_balances ib_s ON ib_s.product_variation_id = pv.id AND ib_s.location_id = $varShId
+    WHERE pv.product_id = ?
+    ORDER BY pv.id
+");
 $stmt->execute([$productId]);
 $variations = $stmt->fetchAll();
 

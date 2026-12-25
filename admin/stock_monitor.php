@@ -215,22 +215,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $newStock = max(0, (int)$_POST['new_stock']);
         $note     = sanitize($_POST['note'] ?? 'Opname stok');
 
-        $stmtCur = $db->prepare("SELECT stock_qty FROM product_variations WHERE id = ?");
-        $stmtCur->execute([$varId]);
-        $curStock = (int)$stmtCur->fetchColumn();
-
+        ensureWarehouseSchema($db);
+        ensureVariationBalances($db, $varId);
+        $bd = getVariationStockBreakdown($db, $varId);
+        $curStock = (int)$bd['warehouse_qty'] + (int)$bd['shelf_qty'];
         $diff = $newStock - $curStock;
 
-        // Update stok varian
-        $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")
-           ->execute([$newStock, $varId]);
+        $res = applyManualStockDelta($db, $varId, $diff, 'SM-OPN-' . $varId . '-' . time(), $userId ? (int)$userId : null, $note);
 
         // Catat log opname
         $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by)
                       VALUES (?, ?, ?, ?, 'opname', ?, ?)")
-           ->execute([$varId, $diff, $curStock, $newStock, $note, $userId]);
+           ->execute([$varId, $res['delta'], $res['before'], $res['after'], $note, $userId]);
 
-        flashMessage('success', "Opname berhasil. Stok disesuaikan: {$curStock} → {$newStock} pcs");
+        flashMessage('success', "Opname berhasil. Stok disesuaikan: {$res['before']} → {$res['after']} pcs");
         redirect(BASE_URL . '/admin/stock_monitor.php?' . http_build_query(array_filter(['product_id' => $_POST['product_id_filter'] ?? null, 'search' => $_POST['search_filter'] ?? null])));
     }
 
@@ -248,11 +246,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $log = $stmt->fetch();
 
         if ($log) {
-            $newAfter = $log['qty_before'] + $qtyChange;
+            $newAfter = max(0, (int)$log['qty_before'] + $qtyChange);
+            $varId = (int)$log['product_variation_id'];
+            ensureWarehouseSchema($db);
+            ensureVariationBalances($db, $varId);
+            $bd = getVariationStockBreakdown($db, $varId);
+            $curTotal = (int)$bd['warehouse_qty'] + (int)$bd['shelf_qty'];
+            $diff = $newAfter - $curTotal;
+            applyManualStockDelta($db, $varId, $diff, 'SM-LOG-' . $logId, $userId ? (int)$userId : null, $note ?: 'Koreksi log stok');
+
             $db->prepare("UPDATE stock_logs SET qty_change=?, qty_after=?, change_type=?, note=?, created_at=? WHERE id=?")
                ->execute([$qtyChange, $newAfter, $changeType, $note, $createdAt ?: $log['created_at'], $logId]);
-            $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")
-               ->execute([$newAfter, $log['product_variation_id']]);
             flashMessage('success', 'Log stok berhasil diperbarui.');
         } else {
             flashMessage('error', 'Log tidak ditemukan.');
@@ -285,15 +289,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $type = in_array(trim($row[1]), ['restok','penjualan','adjustment','opname']) ? trim($row[1]) : 'adjustment';
             $qty = (int)trim($row[2]);
             $note = sanitize(trim($row[3] ?? 'Import CSV'));
-            $stmtV = $db->prepare("SELECT id, stock_qty FROM product_variations WHERE sku = ?");
+            $stmtV = $db->prepare("SELECT id FROM product_variations WHERE sku = ?");
             $stmtV->execute([$sku]);
-            $var = $stmtV->fetch();
-            if (!$var) { $errors++; continue; }
-            $oldStock = (int)$var['stock_qty'];
-            $newStock = max(0, $oldStock + $qty);
-            $db->prepare("UPDATE product_variations SET stock_qty = ? WHERE id = ?")->execute([$newStock, $var['id']]);
+            $varId = $stmtV->fetchColumn();
+            if (!$varId) { $errors++; continue; }
+            $res = applyManualStockDelta($db, (int)$varId, $qty, 'SM-CSV-' . date('Ymd-His'), $userId ? (int)$userId : null, $note);
             $db->prepare("INSERT INTO stock_logs (product_variation_id, qty_change, qty_before, qty_after, change_type, note, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-               ->execute([$var['id'], $qty, $oldStock, $newStock, $type, $note, $userId]);
+               ->execute([(int)$varId, $res['delta'], $res['before'], $res['after'], $type, $note, $userId]);
             $imported++;
         }
         fclose($handle);

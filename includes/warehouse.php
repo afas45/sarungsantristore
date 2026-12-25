@@ -1004,3 +1004,108 @@ function ecommerceReleaseOrRestoreOrder(PDO $db, int $saleId, string $refCode, ?
         }
     }
 }
+
+/**
+ * Terapkan perubahan stok manual (+/-) dari menu Produk / Kelola Varian:
+ *  - Penambahan (> 0) selalu masuk ke Gudang (WAREHOUSE) via warehouseReceipt()
+ *  - Pengurangan (< 0) mengurangi Gudang terlebih dahulu, lalu Rak Toko jika Gudang tidak cukup
+ *  - Otomatis menyinkronkan product_variations.stock_qty = Gudang + Rak Toko
+ */
+function applyManualStockDelta(PDO $db, int $varId, int $delta, string $refCode, ?int $userId, string $notes = ''): array {
+    ensureWarehouseSchema($db);
+    ensureVariationBalances($db, $varId);
+
+    $beforeBd = getVariationStockBreakdown($db, $varId);
+    $beforeTotal = (int)$beforeBd['warehouse_qty'] + (int)$beforeBd['shelf_qty'];
+
+    if ($delta === 0) {
+        syncVariationStockCache($db, $varId);
+        return ['before' => $beforeTotal, 'after' => $beforeTotal, 'delta' => 0];
+    }
+
+    if ($delta > 0) {
+        warehouseReceipt(
+            $db,
+            [['variation_id' => $varId, 'qty' => $delta]],
+            $refCode,
+            $userId,
+            $notes ?: 'Restok / penambahan stok manual ke Gudang',
+            null,
+            'WAREHOUSE'
+        );
+    } else {
+        $need = abs($delta);
+        $ownTx = !$db->inTransaction();
+        if ($ownTx) $db->beginTransaction();
+        try {
+            $locMap  = getLocationMap($db);
+            $whId    = (int)$locMap['WAREHOUSE'];
+            $shelfId = (int)$locMap['STORE_SHELF'];
+            $locked  = lockVariationBalances($db, $varId, [$whId, $shelfId]);
+
+            $whQty   = (int)$locked[$whId]['quantity'];
+            $whRes   = (int)$locked[$whId]['reserved_ecommerce_qty'];
+            $whAvail = max(0, $whQty - $whRes);
+            $shQty   = (int)$locked[$shelfId]['quantity'];
+            $shRes   = (int)$locked[$shelfId]['reserved_ecommerce_qty'];
+            $shAvail = max(0, $shQty - $shRes);
+
+            $takeWh = min($need, $whAvail);
+            $need  -= $takeWh;
+            $takeSh = min($need, $shAvail);
+            $productId = (int)$locked[$whId]['product_id'];
+
+            if ($takeWh > 0) {
+                $afterWh = $whQty - $takeWh;
+                $db->prepare("UPDATE inventory_balances SET quantity = ? WHERE id = ?")
+                   ->execute([$afterWh, $locked[$whId]['id']]);
+                logStockMovement($db, [
+                    'product_id'              => $productId,
+                    'product_variation_id'    => $varId,
+                    'movement_type'           => 'ADJUSTMENT',
+                    'quantity'                => $takeWh,
+                    'source_location_id'      => $whId,
+                    'destination_location_id' => null,
+                    'before_source_qty'       => $whQty,
+                    'after_source_qty'        => $afterWh,
+                    'reference_code'          => $refCode,
+                    'notes'                   => $notes ?: 'Pengurangan stok manual (Gudang)',
+                    'created_by'              => $userId,
+                ]);
+            }
+
+            if ($takeSh > 0) {
+                $afterSh = $shQty - $takeSh;
+                $db->prepare("UPDATE inventory_balances SET quantity = ? WHERE id = ?")
+                   ->execute([$afterSh, $locked[$shelfId]['id']]);
+                logStockMovement($db, [
+                    'product_id'              => $productId,
+                    'product_variation_id'    => $varId,
+                    'movement_type'           => 'ADJUSTMENT',
+                    'quantity'                => $takeSh,
+                    'source_location_id'      => $shelfId,
+                    'destination_location_id' => null,
+                    'before_source_qty'       => $shQty,
+                    'after_source_qty'        => $afterSh,
+                    'reference_code'          => $refCode,
+                    'notes'                   => $notes ?: 'Pengurangan stok manual (Rak Toko)',
+                    'created_by'              => $userId,
+                ]);
+            }
+
+            syncVariationStockCache($db, $varId);
+            if ($ownTx) $db->commit();
+        } catch (Exception $e) {
+            if ($ownTx && $db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
+    $afterBd = getVariationStockBreakdown($db, $varId);
+    $afterTotal = (int)$afterBd['warehouse_qty'] + (int)$afterBd['shelf_qty'];
+    return [
+        'before' => $beforeTotal,
+        'after'  => $afterTotal,
+        'delta'  => $afterTotal - $beforeTotal,
+    ];
+}

@@ -698,19 +698,19 @@ $renderSortIcon = function($col, $type = 'alpha') use ($sortBy, $order) {
                 <!-- HPP Info -->
                 <div style="background:var(--gray-50); border-radius:var(--border-radius-sm); padding:10px 14px; margin-bottom:16px; border-left:3px solid var(--warning); display:flex; align-items:center; gap:10px; font-size:0.82rem;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--warning)" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                    <span>HPP (Modal): <strong id="editModalHpp" style="color:var(--primary-700);"></strong> — Harga di bawah HPP akan ditandai merah</span>
+                    <span>HPP (Modal): <strong id="editModalHpp" style="color:var(--primary-700);"></strong> — Bisa isi <strong>Harga Jual</strong> langsung, atau isi <strong>Margin (%)</strong> untuk menghitung harga otomatis.</span>
                 </div>
 
                 <!-- Scrollable Container untuk Layar Kecil -->
                 <div style="overflow-x: auto; overflow-y: auto; max-height: 50vh; min-width: 100%; border: 1px solid var(--border-color); border-radius: var(--border-radius-sm); padding: 8px;">
-                    <div style="min-width: 550px;">
+                    <div style="min-width: 610px;">
                         <!-- Column Headers -->
-                        <div style="display:grid; grid-template-columns: 1.5fr 1fr 0.8fr 1.5fr 80px 30px; gap:8px; padding:0 4px; margin-bottom:6px;">
+                        <div style="display:grid; grid-template-columns: 1.4fr 1fr 0.75fr 1.4fr 105px 30px; gap:8px; padding:0 4px; margin-bottom:6px;">
                             <div style="font-size:0.72rem; font-weight:700; color:var(--gray-500); text-transform:uppercase; letter-spacing:.04em;">Label Harga</div>
                             <div style="font-size:0.72rem; font-weight:700; color:var(--gray-500); text-transform:uppercase; letter-spacing:.04em;">Tipe Pelanggan</div>
                             <div style="font-size:0.72rem; font-weight:700; color:var(--gray-500); text-transform:uppercase; letter-spacing:.04em;">Min. Qty</div>
                             <div style="font-size:0.72rem; font-weight:700; color:var(--gray-500); text-transform:uppercase; letter-spacing:.04em;">Harga Jual</div>
-                            <div style="font-size:0.72rem; font-weight:700; color:var(--gray-500); text-transform:uppercase; letter-spacing:.04em;">Margin</div>
+                            <div style="font-size:0.72rem; font-weight:700; color:var(--gray-500); text-transform:uppercase; letter-spacing:.04em;">Margin (%)</div>
                             <div></div>
                         </div>
 
@@ -836,7 +836,7 @@ function addPriceRow(data = {}) {
 
     const row = document.createElement('div');
     row.id = `priceInputRow${i}`;
-    row.style.cssText = 'display:grid; grid-template-columns: 1.5fr 1fr 0.8fr 1.5fr 80px 30px; gap:8px; align-items:center; margin-bottom:8px; min-height:40px;';
+    row.style.cssText = 'display:grid; grid-template-columns: 1.4fr 1fr 0.75fr 1.4fr 105px 30px; gap:8px; align-items:center; margin-bottom:8px; min-height:40px;';
     row.innerHTML = `
         <input list="labelSuggestions" name="label[]" class="form-control" value="${escHtml(data.label || '')}" placeholder="Eceran / Grosir..." style="font-size:0.82rem;">
         <select name="price_type_id[]" class="form-control" style="font-size:0.82rem;">${priceTypeOptions}</select>
@@ -845,24 +845,74 @@ function addPriceRow(data = {}) {
                value="${formattedPrice}" placeholder="0"
                id="modalPriceInp${i}"
                style="font-size:0.82rem; font-family:var(--font-mono);"
-               onblur="checkMargin(this, ${i})" oninput="checkMargin(this, ${i})">
-        <span id="marginLbl${i}" style="font-size:0.72rem; font-weight:700; text-align:center;"></span>
+               onblur="checkMargin(this, ${i})" oninput="formatAndCheckPrice(this, ${i})">
+        <div style="position:relative; display:flex; align-items:center;">
+            <input type="number" step="any" class="form-control" id="marginInp${i}"
+                   placeholder="%" title="Isi margin (%) untuk menghitung Harga Jual otomatis dari HPP"
+                   style="font-size:0.8rem; font-weight:700; text-align:right; padding:6px 20px 6px 6px;"
+                   oninput="applyMarginToPrice(this, ${i})">
+            <span style="position:absolute; right:7px; font-size:0.74rem; font-weight:700; color:var(--gray-400); pointer-events:none;">%</span>
+        </div>
         <button type="button" class="btn btn-sm btn-ghost" style="color:var(--danger); padding:4px 6px;" onclick="removePriceRow(${i})" title="Hapus">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         </button>
     `;
     container.appendChild(row);
 
-    // Init rupiah format + margin on input
     const inp = document.getElementById(`modalPriceInp${i}`);
-    if (inp) {
-        inp.addEventListener('input', function() {
-            let v = this.value.replace(/\./g, '').replace(/\D/g, '');
-            this.value = v ? parseInt(v).toLocaleString('id-ID') : '';
-            checkMargin(this, i);
-        });
-        if (formattedPrice) checkMargin(inp, i);
+    if (inp && formattedPrice) {
+        checkMargin(inp, i);
     }
+    const mInp = document.getElementById(`marginInp${i}`);
+    if (mInp && modalHpp <= 0) {
+        mInp.disabled = true;
+        mInp.title = 'HPP produk masih 0, isi HPP terlebih dahulu untuk menghitung harga dari margin.';
+    }
+}
+
+function formatAndCheckPrice(input, i) {
+    const v = input.value.replace(/\./g, '').replace(/\D/g, '');
+    input.value = v ? parseInt(v, 10).toLocaleString('id-ID') : '';
+    checkMargin(input, i);
+}
+
+function styleMarginInput(mInp, priceInp, pct) {
+    if (!mInp) return;
+    if (pct === null || isNaN(pct)) {
+        mInp.style.color = '';
+        mInp.style.background = '';
+        mInp.style.borderColor = '';
+        if (priceInp) {
+            priceInp.style.color = '';
+            priceInp.style.borderColor = '';
+        }
+        return;
+    }
+    const isPos = pct >= 0;
+    mInp.style.color = isPos ? 'var(--success)' : 'var(--danger)';
+    mInp.style.background = isPos ? '#f0fdf4' : '#fef2f2';
+    mInp.style.borderColor = isPos ? '#bbf7d0' : '#fecaca';
+    if (priceInp) {
+        priceInp.style.color = isPos ? '' : 'var(--danger)';
+        priceInp.style.borderColor = isPos ? '' : 'var(--danger)';
+    }
+}
+
+function applyMarginToPrice(mInp, i) {
+    const priceInp = document.getElementById(`modalPriceInp${i}`);
+    if (!priceInp || modalHpp <= 0) return;
+
+    const raw = String(mInp.value || '').trim();
+    if (raw === '') {
+        styleMarginInput(mInp, priceInp, null);
+        return;
+    }
+    const pct = parseFloat(raw);
+    if (isNaN(pct)) return;
+
+    const calcPrice = Math.max(0, Math.round(modalHpp * (1 + pct / 100)));
+    priceInp.value = calcPrice > 0 ? calcPrice.toLocaleString('id-ID') : '0';
+    styleMarginInput(mInp, priceInp, pct);
 }
 
 function removePriceRow(i) {
@@ -873,16 +923,19 @@ function removePriceRow(i) {
 function checkMargin(input, i) {
     const raw   = input.value.replace(/\./g, '').replace(',', '.');
     const price = parseFloat(raw) || 0;
-    const el    = document.getElementById(`marginLbl${i}`);
-    if (!el) return;
-    if (price <= 0) { el.textContent = ''; return; }
+    const mInp  = document.getElementById(`marginInp${i}`);
+    if (!mInp) return;
+    if (price <= 0 || modalHpp <= 0) {
+        if (document.activeElement !== mInp) mInp.value = '';
+        styleMarginInput(mInp, input, null);
+        return;
+    }
     const margin = price - modalHpp;
-    const pct    = modalHpp > 0 ? Math.round(margin / modalHpp * 100) : 0;
-    el.textContent = (pct >= 0 ? '+' : '') + pct + '%';
-    el.style.color = pct >= 0 ? 'var(--success)' : 'var(--danger)';
-    el.style.background = pct >= 0 ? '#f0fdf4' : '#fef2f2';
-    el.style.borderRadius = '5px';
-    el.style.padding = '2px 5px';
+    const pct    = Math.round((margin / modalHpp) * 1000) / 10;
+    if (document.activeElement !== mInp) {
+        mInp.value = pct;
+    }
+    styleMarginInput(mInp, input, pct);
 }
 
 function escHtml(str) {

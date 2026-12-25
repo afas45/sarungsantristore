@@ -767,8 +767,40 @@ $showSearch = false; // Sembunyikan search bar di navbar product page
             </div>
         </div>
         
+        <!-- Footer -->
         <footer class="shop-footer">
-            <div class="shop-footer-bottom">&copy; <?= date('Y') ?> <?= $storeName ?>. v<?= APP_VERSION ?></div>
+            <div class="shop-footer-inner" style="justify-content: flex-start;">
+                <div class="footer-col-navs">
+                    <div class="footer-col-nav">
+                        <h4>Bantuan</h4>
+                        <p><a href="https://chat.whatsapp.com/IbXnIRYyUBt5rcrWaGHopb">Join Reseller</a></p>
+                        <p><a href="<?= BASE_URL ?>/shop/category.php">Semua Produk</a></p>
+                        <p><a href="<?= BASE_URL ?>/shop/cart.php">Keranjang</a></p>
+                    </div>
+                    <div class="footer-col-nav">
+                        <h4>Akun</h4>
+                        <p><a href="<?= BASE_URL ?>/login.php">Login</a></p>
+                        <p><a href="<?= BASE_URL ?>/shop/account/orders.php">Pesanan Saya</a></p>
+                        <p><a href="<?= BASE_URL ?>/shop/account/profile.php">Profil</a></p>
+                    </div>
+                </div>
+            </div>
+            <div class="shop-footer-bottom footer-bottom-flex" style="display: flex; align-items: center; justify-content: space-between;">
+                <div class="footer-copyright">
+                    &copy; <?= date('Y') ?> v<?= APP_VERSION ?>
+                </div>
+                <div class="footer-socials" style="display: flex; gap: 10px;">
+                    <a href="https://wa.me/6281511481192" target="_blank" class="social-icon social-wa">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                    </a>
+                    <a href="https://www.instagram.com/sarungsantripasuruan?igsh=MW80OTd0dGdmd2F3MQ==" target="_blank" class="social-icon social-ig">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+                    </a>
+                    <a href="https://www.tiktok.com/@sarungsantristore?_r=1&_t=ZS-98sm4Pbr4Z2" target="_blank" class="social-icon social-tiktok">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"></path></svg>
+                    </a>
+                </div>
+            </div>
         </footer>
     </div>
     

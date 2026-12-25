@@ -104,8 +104,7 @@ switch ($sort) {
 
 $stmt = $db->prepare("SELECT COUNT(*) FROM product_variations pv JOIN products p ON pv.product_id = p.id LEFT JOIN categories c ON p.category_id = c.id $where AND pv.is_active = 1");
 $stmt->execute($params);
-$totalItems = $stmt->fetchColumn();
-$pagination = getPagination($totalItems, $page, 1000);
+$totalItems = (int)$stmt->fetchColumn();
 
 ensureWarehouseSchema($db);
 $catLocMap = getLocationMap($db);
@@ -133,10 +132,10 @@ $stmt = $db->prepare("
     LEFT JOIN categories c ON p.category_id = c.id
     $where AND pv.is_active = 1
     ORDER BY $orderBy
-    LIMIT {$pagination['per_page']} OFFSET {$pagination['offset']}
 ");
 $stmt->execute($params);
 $products = $stmt->fetchAll();
+$totalItems = count($products);
 
 $stmtCat = $db->prepare("
     SELECT c.id, c.name, c.parent_id, p.name as parent_name 
@@ -243,13 +242,17 @@ $showSearch  = true;
             }
             ?>
             <style>
+            .shop-cat-section {
+                position: relative;
+                z-index: 100;
+                margin-bottom: 20px;
+            }
             .shop-cat-filters {
                 display: flex;
                 gap: 8px;
                 flex-wrap: wrap;
                 overflow: visible;
-                margin-bottom: 20px;
-                padding-bottom: 8px;
+                padding-bottom: 4px;
                 position: relative;
                 z-index: 100;
             }
@@ -261,8 +264,11 @@ $showSearch  = true;
                 font-weight: 600;
                 border: 1px solid var(--border-color);
                 color: var(--gray-600);
-                display: inline-block;
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
                 flex: 0 0 auto;
+                white-space: nowrap;
                 background: #fff;
                 transition: all 0.2s ease;
             }
@@ -276,10 +282,10 @@ $showSearch  = true;
                 border-color: var(--primary-600);
                 box-shadow: 0 2px 8px rgba(125, 60, 31, 0.18);
             }
-            .cat-dropdown-wrapper { 
-                position: relative; 
-                display: inline-block; 
-                flex: 0 0 auto; 
+            .cat-dropdown-wrapper {
+                position: relative;
+                display: inline-block;
+                flex: 0 0 auto;
                 z-index: 101;
             }
             .cat-dropdown-wrapper:hover,
@@ -292,16 +298,16 @@ $showSearch  = true;
                 top: calc(100% + 6px);
                 left: 0;
                 background: #fff;
-                min-width: 180px;
+                min-width: 190px;
                 box-shadow: 0 10px 25px rgba(0,0,0,0.15);
                 border-radius: 12px;
-                padding: 8px 0;
+                padding: 6px 0;
                 z-index: 120;
-                border: 1px solid rgba(0,0,0,0.1);
+                border: 1px solid rgba(0,0,0,0.08);
             }
-            .cat-dropdown-wrapper:hover .cat-dropdown-menu, 
-            .cat-dropdown-wrapper.show-menu .cat-dropdown-menu { 
-                display: block; 
+            .cat-dropdown-wrapper:hover .cat-dropdown-menu,
+            .cat-dropdown-wrapper.show-menu .cat-dropdown-menu {
+                display: block;
             }
             .cat-dropdown-menu a {
                 display: block;
@@ -311,14 +317,34 @@ $showSearch  = true;
                 text-decoration: none;
                 transition: background 0.15s;
             }
-            .cat-dropdown-menu a:hover { 
-                background: #f1f5f9; 
+            .cat-dropdown-menu a:hover {
+                background: #f1f5f9;
                 color: var(--primary-700);
             }
-            .cat-dropdown-menu a.active-sub { 
-                font-weight: 700; 
-                color: var(--primary-600); 
+            .cat-dropdown-menu a.active-sub {
+                font-weight: 700;
+                color: var(--primary-600);
                 background: #f8fafc;
+            }
+            /* Dropdown melayang di body (position: fixed) agar di mobile tidak terpotong overflow-x maupun tertindih produk */
+            .floating-cat-dropdown {
+                display: none;
+                position: fixed !important;
+                top: 0;
+                left: 0;
+                min-width: 190px;
+                max-width: min(260px, calc(100vw - 16px));
+                max-height: 60vh;
+                overflow-y: auto;
+                background: #fff;
+                box-shadow: 0 12px 30px rgba(0,0,0,0.18);
+                border-radius: 12px;
+                padding: 6px 0;
+                z-index: 9999 !important;
+                border: 1px solid rgba(0,0,0,0.1);
+            }
+            .floating-cat-dropdown.open {
+                display: block !important;
             }
             .shop-product-grid {
                 position: relative;
@@ -326,68 +352,207 @@ $showSearch  = true;
             }
 
             @media (max-width: 640px) {
-                .shop-cat-filters {
-                    flex-wrap: wrap;
-                    overflow: visible;
-                    padding-bottom: 12px;
-                    z-index: 100;
+                .shop-cat-section {
+                    margin-bottom: 14px;
                 }
-                .cat-dropdown-menu {
-                    min-width: 190px;
-                    max-width: min(240px, calc(100vw - 32px));
-                    left: 0;
-                    right: auto;
-                    z-index: 120;
+                .shop-cat-filters {
+                    flex-wrap: nowrap;
+                    overflow-x: auto;
+                    overflow-y: hidden;
+                    -webkit-overflow-scrolling: touch;
+                    scrollbar-width: none;
+                    padding: 2px 0 6px;
+                    gap: 6px;
+                    scroll-snap-type: x proximity;
+                }
+                .shop-cat-filters::-webkit-scrollbar {
+                    display: none;
+                }
+                .shop-cat-filters .chip {
+                    padding: 7px 13px;
+                    font-size: 0.78rem;
+                    scroll-snap-align: start;
+                }
+                /* Nonaktifkan dropdown child di dalam baris scroll, diganti #floatingCatDropdown di body */
+                .shop-cat-filters .cat-dropdown-menu {
+                    display: none !important;
+                }
+                .cat-dropdown-wrapper.show-menu > a.chip {
+                    border-color: var(--primary-500);
+                    color: var(--primary-700);
+                    background: var(--primary-50, #fff7ed);
+                }
+                .cat-dropdown-wrapper.show-menu > a.chip.active {
+                    background: var(--primary-600);
+                    color: #fff;
+                    border-color: var(--primary-600);
                 }
             }
             </style>
             <script>
             document.addEventListener('DOMContentLoaded', function() {
+                const mobileMq = window.matchMedia('(max-width: 640px)');
+                const filterBar = document.querySelector('.shop-cat-filters');
+
+                // Buat 1 dropdown global di document.body agar tidak terpotong overflow-x & selalu di atas produk
+                const floatingMenu = document.createElement('div');
+                floatingMenu.id = 'floatingCatDropdown';
+                floatingMenu.className = 'cat-dropdown-menu floating-cat-dropdown';
+                document.body.appendChild(floatingMenu);
+
+                let openWrapper = null;
+
+                function closeFloatingMenu() {
+                    floatingMenu.classList.remove('open');
+                    floatingMenu.innerHTML = '';
+                    if (openWrapper) {
+                        openWrapper.classList.remove('show-menu');
+                        openWrapper = null;
+                    }
+                }
+
+                function openFloatingMenuFor(wrapper, chipEl) {
+                    let subs = [];
+                    try { subs = JSON.parse(wrapper.dataset.subs || '[]'); } catch (err) { subs = []; }
+                    if (!subs.length) return;
+
+                    const parentId = wrapper.dataset.catId;
+                    const parentName = wrapper.dataset.catName;
+                    const parentUrl = wrapper.dataset.catUrl;
+                    const currentCatId = wrapper.dataset.currentCatId;
+
+                    floatingMenu.innerHTML = '';
+
+                    // Opsi lihat semua di kategori induk
+                    const allLink = document.createElement('a');
+                    allLink.href = parentUrl;
+                    allLink.textContent = 'Semua ' + parentName;
+                    allLink.style.borderBottom = '1px solid rgba(0,0,0,0.06)';
+                    allLink.style.fontWeight = '600';
+                    if (String(currentCatId) === String(parentId)) {
+                        allLink.className = 'active-sub';
+                    }
+                    floatingMenu.appendChild(allLink);
+
+                    subs.forEach(function(s) {
+                        const a = document.createElement('a');
+                        a.href = s.url;
+                        a.textContent = s.name;
+                        if (String(currentCatId) === String(s.id)) {
+                            a.className = 'active-sub';
+                        }
+                        floatingMenu.appendChild(a);
+                    });
+
+                    // Tampilkan dulu agar lebar dapat diukur dengan akurat
+                    floatingMenu.style.visibility = 'hidden';
+                    floatingMenu.classList.add('open');
+
+                    const rect = chipEl.getBoundingClientRect();
+                    const menuW = floatingMenu.offsetWidth || 190;
+                    const menuH = floatingMenu.offsetHeight || 160;
+                    let left = rect.left;
+                    if (left + menuW > window.innerWidth - 8) {
+                        left = Math.max(8, window.innerWidth - menuW - 8);
+                    }
+                    if (left < 8) left = 8;
+
+                    let top = rect.bottom + 6;
+                    if (top + menuH > window.innerHeight - 12 && rect.top > menuH + 12) {
+                        top = rect.top - menuH - 6;
+                    }
+
+                    floatingMenu.style.left = left + 'px';
+                    floatingMenu.style.top = top + 'px';
+                    floatingMenu.style.visibility = 'visible';
+
+                    document.querySelectorAll('.cat-dropdown-wrapper').forEach(w => w.classList.remove('show-menu'));
+                    wrapper.classList.add('show-menu');
+                    openWrapper = wrapper;
+                }
+
                 document.querySelectorAll('.cat-dropdown-wrapper > a.chip').forEach(function(el) {
                     el.addEventListener('click', function(e) {
-                        if (this.nextElementSibling && this.nextElementSibling.classList.contains('cat-dropdown-menu')) {
-                            // Cek jika perangkat touch screen
-                            if (window.matchMedia("(hover: none)").matches || 'ontouchstart' in window) {
-                                if (!this.parentNode.classList.contains('show-menu')) {
-                                    e.preventDefault();
-                                    document.querySelectorAll('.cat-dropdown-wrapper').forEach(w => w.classList.remove('show-menu'));
-                                    this.parentNode.classList.add('show-menu');
-                                }
+                        const wrapper = this.parentNode;
+                        const hasSubs = wrapper.dataset.subs && wrapper.dataset.subs !== '[]';
+                        if (!hasSubs) return;
+
+                        if (mobileMq.matches) {
+                            e.preventDefault();
+                            if (openWrapper === wrapper) {
+                                closeFloatingMenu();
+                            } else {
+                                openFloatingMenuFor(wrapper, this);
+                            }
+                            return;
+                        }
+
+                        // Tablet/desktop touch screen: dropdown melayang di atas produk
+                        if (window.matchMedia('(hover: none)').matches || 'ontouchstart' in window) {
+                            if (!wrapper.classList.contains('show-menu')) {
+                                e.preventDefault();
+                                document.querySelectorAll('.cat-dropdown-wrapper').forEach(w => w.classList.remove('show-menu'));
+                                wrapper.classList.add('show-menu');
                             }
                         }
                     });
                 });
-                
+
                 // Tutup saat klik di luar
                 document.addEventListener('click', function(e) {
-                    if (!e.target.closest('.cat-dropdown-wrapper')) {
+                    if (!e.target.closest('.cat-dropdown-wrapper') && !e.target.closest('#floatingCatDropdown')) {
+                        closeFloatingMenu();
                         document.querySelectorAll('.cat-dropdown-wrapper').forEach(w => w.classList.remove('show-menu'));
                     }
                 });
+
+                // Tutup saat geser baris kategori atau scroll halaman agar posisi dropdown tidak melayang terlepas
+                if (filterBar) {
+                    filterBar.addEventListener('scroll', closeFloatingMenu, { passive: true });
+                }
+                window.addEventListener('scroll', function() {
+                    if (openWrapper) closeFloatingMenu();
+                }, { passive: true });
+                window.addEventListener('resize', closeFloatingMenu);
             });
             </script>
             
-            <div class="shop-cat-filters">
-                <a href="?search=<?= urlencode($search) ?>&sort=<?= $sort ?><?= $isDiscount ? '&discount=1' : '' ?>" class="chip <?= !$catId ? 'active' : '' ?>">Semua</a>
-                <?php foreach ($groupedCats as $pCat): ?>
-                    <?php 
-                    $isActive = ($catId == $pCat['id'] || in_array($catId, array_column($pCat['subs'], 'id'))); 
-                    ?>
-                    <div class="cat-dropdown-wrapper">
-                        <a href="?category=<?= $pCat['id'] ?>&search=<?= urlencode($search) ?>&sort=<?= $sort ?><?= $isDiscount ? '&discount=1' : '' ?>" class="chip <?= $isActive ? 'active' : '' ?>">
-                            <?= htmlspecialchars($pCat['name']) ?> <?= count($pCat['subs']) > 0 ? '▾' : '' ?>
-                        </a>
-                        <?php if (count($pCat['subs']) > 0): ?>
-                        <div class="cat-dropdown-menu">
-                            <?php foreach ($pCat['subs'] as $sub): ?>
-                                <a href="?category=<?= $sub['id'] ?>&search=<?= urlencode($search) ?>&sort=<?= $sort ?><?= $isDiscount ? '&discount=1' : '' ?>" class="<?= $catId == $sub['id'] ? 'active-sub' : '' ?>">
-                                    <?= htmlspecialchars($sub['name']) ?>
-                                </a>
-                            <?php endforeach; ?>
+            <div class="shop-cat-section">
+                <div class="shop-cat-filters">
+                    <a href="?search=<?= urlencode($search) ?>&sort=<?= $sort ?><?= $isDiscount ? '&discount=1' : '' ?><?= $isFlashSale ? '&flash_sale=1' : '' ?>" class="chip <?= !$catId ? 'active' : '' ?>">Semua</a>
+                    <?php foreach ($groupedCats as $pCat): ?>
+                        <?php
+                        $subIdsList = array_column($pCat['subs'], 'id');
+                        $isActive = ($catId == $pCat['id'] || in_array($catId, $subIdsList));
+                        $qsBase = '&search=' . urlencode($search) . '&sort=' . $sort . ($isDiscount ? '&discount=1' : '') . ($isFlashSale ? '&flash_sale=1' : '');
+                        $parentUrl = '?category=' . $pCat['id'] . $qsBase;
+                        $subsJsonData = array_map(fn($s) => [
+                            'id'   => (int)$s['id'],
+                            'name' => $s['name'],
+                            'url'  => '?category=' . $s['id'] . $qsBase,
+                        ], $pCat['subs']);
+                        ?>
+                        <div class="cat-dropdown-wrapper"
+                             data-cat-id="<?= (int)$pCat['id'] ?>"
+                             data-cat-name="<?= htmlspecialchars($pCat['name']) ?>"
+                             data-cat-url="<?= htmlspecialchars($parentUrl) ?>"
+                             data-current-cat-id="<?= (int)$catId ?>"
+                             data-subs="<?= htmlspecialchars(json_encode($subsJsonData), ENT_QUOTES, 'UTF-8') ?>">
+                            <a href="<?= htmlspecialchars($parentUrl) ?>" class="chip <?= $isActive ? 'active' : '' ?>">
+                                <?= htmlspecialchars($pCat['name']) ?><?= count($pCat['subs']) > 0 ? ' ▾' : '' ?>
+                            </a>
+                            <?php if (count($pCat['subs']) > 0): ?>
+                            <div class="cat-dropdown-menu">
+                                <?php foreach ($pCat['subs'] as $sub): ?>
+                                    <a href="?category=<?= $sub['id'] . $qsBase ?>" class="<?= $catId == $sub['id'] ? 'active-sub' : '' ?>">
+                                        <?= htmlspecialchars($sub['name']) ?>
+                                    </a>
+                                <?php endforeach; ?>
+                            </div>
+                            <?php endif; ?>
                         </div>
-                        <?php endif; ?>
-                    </div>
-                <?php endforeach; ?>
+                    <?php endforeach; ?>
+                </div>
             </div>
             
             <!-- Product Grid -->
@@ -484,8 +649,40 @@ $showSearch  = true;
             <!-- Pagination removed to allow infinite scroll visually -->
         </div>
         
+        <!-- Footer -->
         <footer class="shop-footer">
-            <div class="shop-footer-bottom">&copy; <?= date('Y') ?> <?= $storeName ?></div>
+            <div class="shop-footer-inner" style="justify-content: flex-start;">
+                <div class="footer-col-navs">
+                    <div class="footer-col-nav">
+                        <h4>Bantuan</h4>
+                        <p><a href="https://chat.whatsapp.com/IbXnIRYyUBt5rcrWaGHopb">Join Reseller</a></p>
+                        <p><a href="<?= BASE_URL ?>/shop/category.php">Semua Produk</a></p>
+                        <p><a href="<?= BASE_URL ?>/shop/cart.php">Keranjang</a></p>
+                    </div>
+                    <div class="footer-col-nav">
+                        <h4>Akun</h4>
+                        <p><a href="<?= BASE_URL ?>/login.php">Login</a></p>
+                        <p><a href="<?= BASE_URL ?>/shop/account/orders.php">Pesanan Saya</a></p>
+                        <p><a href="<?= BASE_URL ?>/shop/account/profile.php">Profil</a></p>
+                    </div>
+                </div>
+            </div>
+            <div class="shop-footer-bottom footer-bottom-flex" style="display: flex; align-items: center; justify-content: space-between;">
+                <div class="footer-copyright">
+                    &copy; <?= date('Y') ?> v<?= APP_VERSION ?>
+                </div>
+                <div class="footer-socials" style="display: flex; gap: 10px;">
+                    <a href="https://wa.me/6281511481192" target="_blank" class="social-icon social-wa">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
+                    </a>
+                    <a href="https://www.instagram.com/sarungsantripasuruan?igsh=MW80OTd0dGdmd2F3MQ==" target="_blank" class="social-icon social-ig">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>
+                    </a>
+                    <a href="https://www.tiktok.com/@sarungsantristore?_r=1&_t=ZS-98sm4Pbr4Z2" target="_blank" class="social-icon social-tiktok">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"></path></svg>
+                    </a>
+                </div>
+            </div>
         </footer>
     </div>
     <script src="<?= ASSETS_URL ?>/js/app.js"></script>
