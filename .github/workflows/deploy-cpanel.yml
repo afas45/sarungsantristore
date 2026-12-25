@@ -1,0 +1,75 @@
+name: Deploy ke cPanel (GitHub -> Repository -> Domain)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Pull & Deploy ke cPanel
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validasi GitHub Secrets
+        env:
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_USER: ${{ secrets.CPANEL_USER }}
+          CPANEL_API_TOKEN: ${{ secrets.CPANEL_API_TOKEN }}
+          CPANEL_REPO_PATH: ${{ secrets.CPANEL_REPO_PATH }}
+        run: |
+          missing=""
+          [ -z "$CPANEL_HOST" ] && missing="$missing CPANEL_HOST"
+          [ -z "$CPANEL_USER" ] && missing="$missing CPANEL_USER"
+          [ -z "$CPANEL_API_TOKEN" ] && missing="$missing CPANEL_API_TOKEN"
+          [ -z "$CPANEL_REPO_PATH" ] && missing="$missing CPANEL_REPO_PATH"
+          if [ -n "$missing" ]; then
+            echo "::error::GitHub Secret belum lengkap:$missing"
+            echo "Atur di: Settings -> Secrets and variables -> Actions -> New repository secret"
+            exit 1
+          fi
+
+      - name: 1. Tarik update dari GitHub ke cPanel Repository
+        env:
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_USER: ${{ secrets.CPANEL_USER }}
+          CPANEL_API_TOKEN: ${{ secrets.CPANEL_API_TOKEN }}
+          CPANEL_REPO_PATH: ${{ secrets.CPANEL_REPO_PATH }}
+          BRANCH: main
+        run: |
+          set -e
+          RESP=$(curl -sS --fail-with-body \
+            -H "Authorization: cpanel ${CPANEL_USER}:${CPANEL_API_TOKEN}" \
+            --get "https://${CPANEL_HOST}:2083/execute/VersionControl/update" \
+            --data-urlencode "repository_root=${CPANEL_REPO_PATH}" \
+            --data-urlencode "branch=${BRANCH}")
+          echo "$RESP" | jq .
+          STATUS=$(echo "$RESP" | jq -r '.status // 0')
+          if [ "$STATUS" != "1" ]; then
+            echo "::error::Gagal pull repository di cPanel!"
+            echo "$RESP" | jq -r '.errors[]? // empty'
+            exit 1
+          fi
+          echo "Repository di cPanel berhasil diperbarui dari branch ${BRANCH}."
+
+      - name: 2. Jalankan Deploy HEAD Commit (.cpanel.yml) ke Domain
+        env:
+          CPANEL_HOST: ${{ secrets.CPANEL_HOST }}
+          CPANEL_USER: ${{ secrets.CPANEL_USER }}
+          CPANEL_API_TOKEN: ${{ secrets.CPANEL_API_TOKEN }}
+          CPANEL_REPO_PATH: ${{ secrets.CPANEL_REPO_PATH }}
+        run: |
+          set -e
+          sleep 2
+          RESP=$(curl -sS --fail-with-body \
+            -H "Authorization: cpanel ${CPANEL_USER}:${CPANEL_API_TOKEN}" \
+            --get "https://${CPANEL_HOST}:2083/execute/VersionControlDeployment/create" \
+            --data-urlencode "repository_root=${CPANEL_REPO_PATH}")
+          echo "$RESP" | jq .
+          STATUS=$(echo "$RESP" | jq -r '.status // 0')
+          if [ "$STATUS" != "1" ]; then
+            echo "::error::Gagal menjalankan deploy .cpanel.yml ke domain!"
+            echo "$RESP" | jq -r '.errors[]? // empty'
+            exit 1
+          fi
+          echo "Deploy ke domain selesai dipicu!"
