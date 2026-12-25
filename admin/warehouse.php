@@ -540,34 +540,81 @@ include INCLUDES_PATH . '/header.php';
 .wh-dir-name { font-weight: 700; font-size: 0.88rem; color: var(--gray-900); }
 .wh-dir-hint { font-size: 0.74rem; color: var(--gray-500); margin-top: 1px; }
 
-/* Bulk Transfer Table */
+/* Full-Width Bulk Transfer Layout */
+.wh-trf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+.wh-trf-dir-switch {
+    display: inline-flex;
+    background: var(--gray-100);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 3px;
+}
+.wh-trf-dir-btn {
+    border: none;
+    background: transparent;
+    color: var(--gray-600);
+    padding: 8px 14px;
+    border-radius: 7px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+}
+.wh-trf-dir-btn:hover {
+    color: var(--gray-900);
+}
+.wh-trf-dir-btn.active {
+    background: var(--primary-600);
+    color: #fff;
+    box-shadow: var(--shadow-xs);
+}
 .wh-trf-toolbar {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+}
+.wh-trf-filters-left {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
     align-items: center;
+    flex: 1;
+    min-width: 240px;
 }
 .wh-trf-bulkbar {
     display: flex;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     background: var(--gray-50);
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius-sm);
-    padding: 8px 12px;
+    padding: 10px 14px;
 }
 .wh-trf-scroll {
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius-sm);
-    max-height: 460px;
+    max-height: 520px;
     overflow: auto;
 }
 .wh-trf-table {
     margin: 0;
     width: 100%;
-    font-size: 0.82rem;
+    font-size: 0.84rem;
 }
 .wh-trf-table thead th {
     position: sticky;
@@ -575,12 +622,13 @@ include INCLUDES_PATH . '/header.php';
     z-index: 4;
     background: #fdf8f6;
     box-shadow: 0 1px 2px rgba(0,0,0,0.05);
-    padding: 9px 10px !important;
-    font-size: 0.72rem;
+    padding: 11px 14px !important;
+    font-size: 0.74rem;
     white-space: nowrap;
+    vertical-align: middle;
 }
 .wh-trf-table tbody td {
-    padding: 8px 10px !important;
+    padding: 10px 14px !important;
     vertical-align: middle;
 }
 .wh-trf-table tbody tr.is-picked {
@@ -592,24 +640,24 @@ include INCLUDES_PATH . '/header.php';
 .wh-trf-qty-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
 }
 .wh-trf-qty-input {
-    width: 68px;
-    padding: 4px 6px !important;
+    width: 72px;
+    padding: 5px 8px !important;
     text-align: center;
     font-weight: 700;
-    font-size: 0.82rem;
+    font-size: 0.84rem;
     font-variant-numeric: tabular-nums;
 }
 .wh-trf-max-btn {
     border: 1px solid var(--border-color);
     background: #fff;
     color: var(--primary-700);
-    font-size: 0.68rem;
+    font-size: 0.71rem;
     font-weight: 700;
-    padding: 4px 6px;
-    border-radius: 5px;
+    padding: 6px 8px;
+    border-radius: 6px;
     cursor: pointer;
     line-height: 1;
 }
@@ -617,33 +665,85 @@ include INCLUDES_PATH . '/header.php';
     background: var(--primary-50);
     border-color: var(--primary-500);
 }
-.wh-trf-cart {
-    max-height: 220px;
-    overflow-y: auto;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background: var(--gray-50);
+.wh-trf-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 20px;
 }
-.wh-trf-cart-item {
+.wh-trf-footer-grid {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(200px, 1.4fr) auto;
+    gap: 12px;
+    align-items: end;
+}
+.wh-trf-submit-box {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 10px;
-    border-bottom: 1px dashed var(--border-color);
-    font-size: 0.76rem;
+    gap: 12px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
 }
-.wh-trf-cart-item:last-child { border-bottom: none; }
+.wh-trf-summary-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: #fff;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.82rem;
+    white-space: nowrap;
+}
+.wh-trf-cart {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 120px;
+    overflow-y: auto;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: #fff;
+}
+.wh-trf-cart-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    background: #fdf8f6;
+    font-size: 0.74rem;
+    max-width: 260px;
+}
 .wh-trf-cart-del {
     border: none;
     background: none;
     color: var(--gray-400);
     cursor: pointer;
-    font-size: 1rem;
+    font-size: 0.95rem;
     line-height: 1;
     padding: 0 2px;
 }
 .wh-trf-cart-del:hover { color: var(--danger); }
+
+@media (max-width: 960px) {
+    .wh-trf-footer-grid {
+        grid-template-columns: 1fr 1fr;
+    }
+    .wh-trf-submit-box {
+        grid-column: 1 / -1;
+        justify-content: space-between;
+    }
+}
+@media (max-width: 640px) {
+    .wh-trf-dir-switch { width: 100%; }
+    .wh-trf-dir-btn { flex: 1; justify-content: center; padding: 8px 8px; font-size: 0.76rem; }
+    .wh-trf-footer-grid { grid-template-columns: 1fr; }
+    .wh-trf-submit-box { width: 100%; }
+    .wh-trf-submit-box .btn-primary { flex: 1; justify-content: center; }
+}
 
 .wh-rows-box {
     border: 1px solid var(--border-color);
@@ -920,7 +1020,7 @@ foreach ($allVars as $tv) {
 }
 asort($trfProductList);
 ?>
-<form method="POST" id="formTransfer" class="wh-split" onsubmit="return submitBulkTransfer(this);">
+<form method="POST" id="formTransfer" onsubmit="return submitBulkTransfer(this);">
     <input type="hidden" name="action" value="transfer">
     <input type="hidden" name="return_tab" value="transfer">
     <input type="hidden" name="idempotency_key" value="<?= htmlspecialchars($formIdemKeyTransfer) ?>">
@@ -928,48 +1028,40 @@ asort($trfProductList);
     <div id="trfHiddenInputs"></div>
 
     <div class="card">
-        <div class="card-header">
+        <div class="card-header wh-trf-head">
             <div>
                 <h3 class="card-title" style="margin:0;">Transfer Stok Massal</h3>
-                <div class="text-xs text-muted" style="margin-top:2px;">Cari atau pilih produk, lalu isi jumlah transfer langsung di beberapa varian sekaligus.</div>
+                <div class="text-xs text-muted" style="margin-top:2px;">Pindahkan stok dua arah antara Gudang dan Rak Toko secara langsung untuk banyak varian.</div>
+            </div>
+            <div class="wh-trf-dir-switch" role="group" aria-label="Arah Transfer">
+                <button type="button" class="wh-trf-dir-btn active" data-dir="TO_SHELF" onclick="setTransferDirection('TO_SHELF')">
+                    <i data-lucide="warehouse" style="width:14px;height:14px;"></i>
+                    Gudang → Rak Toko
+                </button>
+                <button type="button" class="wh-trf-dir-btn" data-dir="TO_WAREHOUSE" onclick="setTransferDirection('TO_WAREHOUSE')">
+                    <i data-lucide="store" style="width:14px;height:14px;"></i>
+                    Rak Toko → Gudang
+                </button>
             </div>
         </div>
-        <div class="card-body" style="display:flex; flex-direction:column; gap:14px;">
-            <!-- Arah Transfer -->
-            <div>
-                <label class="form-label" style="margin-bottom:6px;">Arah Transfer</label>
-                <div class="wh-dir-grid">
-                    <button type="button" class="wh-dir-btn active" data-dir="TO_SHELF" onclick="setTransferDirection('TO_SHELF')">
-                        <div class="wh-dir-icon"><i data-lucide="arrow-right" style="width:18px;height:18px;"></i></div>
-                        <div>
-                            <div class="wh-dir-name">Gudang → Rak Toko</div>
-                            <div class="wh-dir-hint">Restock Rak agar bisa dijual di Kasir</div>
-                        </div>
-                    </button>
-                    <button type="button" class="wh-dir-btn" data-dir="TO_WAREHOUSE" onclick="setTransferDirection('TO_WAREHOUSE')">
-                        <div class="wh-dir-icon"><i data-lucide="arrow-left" style="width:18px;height:18px;"></i></div>
-                        <div>
-                            <div class="wh-dir-name">Rak Toko → Gudang</div>
-                            <div class="wh-dir-hint">Tarik balik stok dari Rak ke Gudang</div>
-                        </div>
-                    </button>
-                </div>
-            </div>
 
-            <!-- Filter & Pencarian -->
+        <div class="card-body" style="display:flex; flex-direction:column; gap:12px; padding:16px 20px;">
+            <!-- Filter & Pencarian (1 baris lega) -->
             <div class="wh-trf-toolbar">
-                <div class="search-box" style="flex:1; min-width:190px; margin:0;">
-                    <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                    </svg>
-                    <input type="text" id="trfSearch" class="form-control" placeholder="Cari produk, SKU, varian..." oninput="renderBulkTransferTable()">
+                <div class="wh-trf-filters-left">
+                    <div class="search-box" style="flex:1; max-width:300px; min-width:180px; margin:0;">
+                        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                        </svg>
+                        <input type="text" id="trfSearch" class="form-control" placeholder="Cari produk, SKU, varian..." oninput="renderBulkTransferTable()">
+                    </div>
+                    <select id="trfProductFilter" class="form-control" style="width:220px; max-width:100%;" onchange="renderBulkTransferTable()">
+                        <option value="0">Semua Produk</option>
+                        <?php foreach ($trfProductList as $pid => $pname): ?>
+                            <option value="<?= $pid ?>"><?= htmlspecialchars($pname) ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
-                <select id="trfProductFilter" class="form-control" style="max-width:210px; min-width:160px;" onchange="renderBulkTransferTable()">
-                    <option value="0">Semua Produk</option>
-                    <?php foreach ($trfProductList as $pid => $pname): ?>
-                        <option value="<?= $pid ?>"><?= htmlspecialchars($pname) ?></option>
-                    <?php endforeach; ?>
-                </select>
                 <div class="wh-seg" id="trfModeSeg">
                     <a href="javascript:void(0)" data-mode="has_stock" class="active" onclick="setTrfFilterMode('has_stock')">Ada Stok</a>
                     <a href="javascript:void(0)" data-mode="critical" class="danger" onclick="setTrfFilterMode('critical')">Rak Kritis</a>
@@ -981,84 +1073,78 @@ asort($trfProductList);
             <!-- Baris Aksi Massal -->
             <div class="wh-trf-bulkbar">
                 <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-                    <button type="button" class="btn btn-sm btn-outline" onclick="bulkFillVisibleMax()" style="font-size:0.75rem;">Isi Semua Max</button>
-                    <button type="button" class="btn btn-sm btn-outline" id="btnFillShortage" onclick="bulkFillShortage()" style="font-size:0.75rem;" title="Isi qty agar stok Rak mencapai Min. Stok">Tutup Kurang Min.</button>
+                    <span class="text-xs text-muted" style="font-weight:700; margin-right:2px;">Aksi Massal:</span>
+                    <button type="button" class="btn btn-sm btn-outline" onclick="bulkFillVisibleMax()" style="font-size:0.76rem;">Isi Semua Max</button>
+                    <button type="button" class="btn btn-sm btn-outline" id="btnFillShortage" onclick="bulkFillShortage()" style="font-size:0.76rem;" title="Isi qty agar stok Rak mencapai Min. Stok">Tutup Kurang Min.</button>
                     <div style="display:inline-flex; align-items:center; gap:4px; margin-left:4px;">
-                        <input type="number" id="trfBatchQty" class="form-control" min="1" placeholder="Qty" style="width:68px; padding:4px 6px; font-size:0.76rem; text-align:center;">
-                        <button type="button" class="btn btn-sm btn-outline" onclick="bulkApplyQty()" style="font-size:0.75rem;">Set ke Tampil</button>
+                        <input type="number" id="trfBatchQty" class="form-control" min="1" placeholder="Qty" style="width:68px; padding:4px 6px; font-size:0.78rem; text-align:center;">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="bulkApplyQty()" style="font-size:0.76rem;">Set ke Tampil</button>
                     </div>
                 </div>
-                <div style="display:flex; gap:8px; align-items:center;">
+                <div style="display:flex; gap:10px; align-items:center;">
                     <span class="text-xs text-muted" id="trfVisibleCount">0 varian tampil</span>
-                    <button type="button" class="btn btn-sm btn-ghost" onclick="clearAllTransferQty()" style="color:var(--danger); font-size:0.75rem;">Reset Qty</button>
+                    <button type="button" class="btn btn-sm btn-ghost" onclick="clearAllTransferQty()" style="color:var(--danger); font-size:0.76rem;">Reset Qty</button>
                 </div>
             </div>
 
-            <!-- Tabel Input Transfer Massal -->
+            <!-- Tabel Full-Width Input Transfer Massal -->
             <div class="wh-trf-scroll">
                 <table class="table wh-trf-table">
                     <thead>
                         <tr>
-                            <th style="width:36px; text-align:center;">
+                            <th style="width:40px; text-align:center;">
                                 <input type="checkbox" id="trfCheckAll" title="Centang semua baris tampil (isi Qty 1 jika masih 0)" onchange="toggleCheckAllVisible(this.checked)">
                             </th>
                             <th>Produk / Varian</th>
-                            <th style="text-align:center; width:90px;" id="trfColSrcHead">Gudang</th>
-                            <th style="text-align:center; width:82px;" id="trfColDstHead">Rak Toko</th>
-                            <th style="text-align:center; width:126px;">Qty Transfer</th>
-                            <th style="min-width:165px;">Simulasi Akhir</th>
+                            <th style="text-align:center; width:100px;" id="trfColSrcHead">Gudang</th>
+                            <th style="text-align:center; width:100px;" id="trfColDstHead">Rak Toko</th>
+                            <th style="text-align:center; width:146px;">Qty Transfer</th>
+                            <th style="width:210px;">Simulasi Akhir</th>
                         </tr>
                     </thead>
                     <tbody id="trfTableBody"></tbody>
                 </table>
             </div>
-
-            <!-- Info Referensi & Catatan -->
-            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
-                <div class="form-group" style="margin:0;">
-                    <label class="form-label">Kode Referensi</label>
-                    <input type="text" name="reference_code" class="form-control" placeholder="Otomatis jika dikosongkan">
-                </div>
-                <div class="form-group" style="margin:0;">
-                    <label class="form-label">Catatan</label>
-                    <input type="text" name="notes" class="form-control" placeholder="Mis. Restock massal akhir pekan">
-                </div>
-            </div>
         </div>
-    </div>
 
-    <aside class="card wh-summary-card">
-        <div class="card-header">
-            <h3 class="card-title" style="margin:0;">Ringkasan Transfer</h3>
-        </div>
-        <div class="card-body" style="display:flex; flex-direction:column; gap:12px;">
-            <div>
-                <div class="wh-summary-row"><span>Arah</span><strong id="trfSumDir">Gudang → Rak</strong></div>
-                <div class="wh-summary-row"><span>Jumlah Varian</span><strong id="trfSumItems">0 varian</strong></div>
-                <div class="wh-summary-row"><span>Total Unit</span><strong id="trfSumQty" style="color:var(--primary-700);">0 pcs</strong></div>
-            </div>
-
+        <!-- Footer: Ringkasan, Item Dipilih, Referensi, Catatan & Tombol Submit -->
+        <div class="card-footer wh-trf-footer">
             <div id="trfCartWrap" style="display:none;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                    <span class="text-xs" style="font-weight:700; color:var(--gray-600);">Daftar Dipilih</span>
-                    <button type="button" onclick="clearAllTransferQty()" style="border:none; background:none; color:var(--danger); font-size:0.72rem; font-weight:600; cursor:pointer; padding:0;">Kosongkan</button>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                    <span class="text-xs" style="font-weight:700; color:var(--gray-700);">Item Dipilih (tetap tersimpan meski ganti filter):</span>
+                    <button type="button" onclick="clearAllTransferQty()" style="border:none; background:none; color:var(--danger); font-size:0.74rem; font-weight:700; cursor:pointer; padding:0;">Kosongkan Semua</button>
                 </div>
                 <div id="trfCartList" class="wh-trf-cart"></div>
             </div>
 
-            <div id="trfInvalidAlert" style="display:none; font-size:0.75rem; font-weight:700; color:var(--danger); background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:8px 10px;">
-                Ada item dengan Qty melebihi stok tersedia di lokasi asal.
+            <div id="trfInvalidAlert" style="display:none; font-size:0.78rem; font-weight:700; color:var(--danger); background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:8px 12px;">
+                Ada item dengan Qty melebihi stok tersedia di lokasi asal. Harap perbaiki sebelum memproses transfer.
             </div>
 
-            <div style="font-size:0.76rem; line-height:1.45; color:var(--gray-500); background:var(--gray-50); border-radius:6px; padding:9px 11px;">
-                Pilihan tetap tersimpan meski Anda mengganti kata kunci pencarian atau filter produk. Mutasi otomatis tercatat di tab <strong>Mutasi</strong>.
+            <div class="wh-trf-footer-grid">
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label" style="font-size:0.76rem; margin-bottom:4px;">Kode Referensi (Opsional)</label>
+                    <input type="text" name="reference_code" class="form-control" placeholder="Otomatis jika dikosongkan">
+                </div>
+                <div class="form-group" style="margin:0;">
+                    <label class="form-label" style="font-size:0.76rem; margin-bottom:4px;">Catatan (Opsional)</label>
+                    <input type="text" name="notes" class="form-control" placeholder="Mis. Restock massal akhir pekan">
+                </div>
+                <div class="wh-trf-submit-box">
+                    <div class="wh-trf-summary-pill">
+                        <strong id="trfSumDir" style="color:var(--gray-700);">Gudang → Rak</strong>
+                        <span style="color:var(--gray-300);">|</span>
+                        <span id="trfSumItems">0 varian</span>
+                        <span style="color:var(--gray-300);">|</span>
+                        <strong id="trfSumQty" style="color:var(--primary-700);">0 pcs</strong>
+                    </div>
+                    <button type="submit" id="trfSubmitBtn" class="btn btn-primary" style="gap:6px; white-space:nowrap; height:40px; padding:0 18px;" disabled>
+                        <i data-lucide="check" style="width:16px;height:16px;"></i> Proses Transfer
+                    </button>
+                </div>
             </div>
-            <button type="submit" id="trfSubmitBtn" class="btn btn-primary" style="width:100%; justify-content:center; gap:6px;" disabled>
-                <i data-lucide="check" style="width:15px;height:15px;"></i> Proses Transfer
-            </button>
-            <a href="?tab=stocks" class="btn btn-outline btn-sm" style="width:100%; justify-content:center;">Kembali ke Saldo Stok</a>
         </div>
-    </aside>
+    </div>
 </form>
 
 <?php elseif ($activeTab === 'receipt'): ?>
@@ -1435,7 +1521,7 @@ function getFilteredTrfVars() {
 function setTransferDirection(dir) {
     const inp = document.getElementById('transferDirection');
     if (inp) inp.value = dir;
-    document.querySelectorAll('.wh-dir-btn').forEach(btn => {
+    document.querySelectorAll('.wh-trf-dir-btn').forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-dir') === dir);
     });
     const meta = getTrfDirMeta();
@@ -1689,12 +1775,9 @@ function updateTrfSummary() {
         const invalid = qty > st.srcAvail;
         if (invalid) hasInvalid = true;
         totalQty += qty;
-        return `<div class="wh-trf-cart-item">
-            <div style="min-width:0; flex:1;">
-                <div style="font-weight:700; color:var(--gray-900); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escH(v.display_name)}">${escH(v.display_name)}</div>
-                <div style="font-size:0.68rem; color:${invalid ? '#b91c1c' : 'var(--gray-500)'};">${escH(v.variation_sku)}${invalid ? ` · maks ${st.srcAvail}` : ''}</div>
-            </div>
-            <strong style="color:${invalid ? '#b91c1c' : 'var(--primary-700)'}; white-space:nowrap;">${qty} pcs</strong>
+        return `<div class="wh-trf-cart-item" style="${invalid ? 'border-color:#fecaca; background:#fef2f2;' : ''}">
+            <span style="font-weight:600; color:var(--gray-800); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escH(v.display_name)}">${escH(v.variation_sku || v.display_name)}</span>
+            <strong style="color:${invalid ? '#b91c1c' : 'var(--primary-700)'}; white-space:nowrap;">${qty}</strong>
             <button type="button" class="wh-trf-cart-del" onclick="removeTrfPicked(${vid})" title="Hapus">&times;</button>
         </div>`;
     }).join('');
