@@ -355,7 +355,7 @@ $showSearch  = true;
             }
             .shop-product-grid .shop-product-card .product-name {
                 font-weight: 400;
-                font-size: 0.72rem;
+                font-size: 0.8rem;
                 letter-spacing: -0.015em;
                 line-height: 1.3;
                 margin-bottom: 5px;
@@ -370,7 +370,7 @@ $showSearch  = true;
                     padding: 9px 8px 11px;
                 }
                 .shop-product-grid .shop-product-card .product-name {
-                    font-size: 0.67rem;
+                    font-size: 0.74rem;
                     letter-spacing: -0.02em;
                 }
                 .shop-cat-section {
