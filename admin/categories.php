@@ -26,10 +26,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $sort_order = isset($_POST['sort_order']) ? (int)$_POST['sort_order'] : 0;
             $parent_id = !empty($_POST['parent_id']) ? (int)$_POST['parent_id'] : null;
             $icon = null;
-            if (isset($_FILES['icon']) && $_FILES['icon']['error'] === UPLOAD_ERR_OK) {
+            if (isset($_FILES['icon']) && ($_FILES['icon']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
                 $upload = uploadImage($_FILES['icon'], 'categories');
                 if ($upload['success']) {
                     $icon = $upload['path'];
+                } else {
+                    flashMessage('error', 'Upload foto kategori gagal: ' . ($upload['message'] ?? 'Format/ukuran file tidak valid.'));
+                    redirect(BASE_URL . '/admin/categories.php');
                 }
             }
             $stmt = $db->prepare("INSERT INTO categories (name, slug, parent_id, online_visibility, sort_order, icon) VALUES (?, ?, ?, ?, ?, ?)");
@@ -56,19 +59,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             $iconSql = "";
             $params = [$name, $slug, $parent_id, $online, $sort_order];
+            $oldIcon = null;
             
-            if (isset($_FILES['icon']) && $_FILES['icon']['error'] === UPLOAD_ERR_OK) {
+            if (isset($_FILES['icon']) && ($_FILES['icon']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $stmtOld = $db->prepare("SELECT icon FROM categories WHERE id = ?");
+                $stmtOld->execute([$id]);
+                $oldIcon = $stmtOld->fetchColumn();
+
                 $upload = uploadImage($_FILES['icon'], 'categories');
                 if ($upload['success']) {
                     $icon = $upload['path'];
                     $iconSql = ", icon = ?";
                     $params[] = $icon;
+                } else {
+                    flashMessage('error', 'Upload foto kategori gagal: ' . ($upload['message'] ?? 'Format/ukuran file tidak valid.'));
+                    redirect(BASE_URL . '/admin/categories.php');
                 }
             }
             $params[] = $id;
             
             $stmt = $db->prepare("UPDATE categories SET name = ?, slug = ?, parent_id = ?, online_visibility = ?, sort_order = ? $iconSql WHERE id = ?");
             $stmt->execute($params);
+
+            if ($iconSql !== '' && !empty($oldIcon)) {
+                $oldClean = ltrim(str_replace('\\', '/', (string)$oldIcon), '/');
+                $oldRel = (strpos($oldClean, 'uploads/') === 0) ? $oldClean : ('uploads/categories/' . $oldClean);
+                if ($oldRel !== $icon) {
+                    deleteUploadedFile($oldRel);
+                }
+            }
             flashMessage('success', 'Kategori berhasil diperbarui.');
             logActivity('Edit', 'Kategori', 'Kategori ID: ' . $id);
         }
@@ -175,8 +194,9 @@ include INCLUDES_PATH . '/header.php';
                             <tr class="category-row" data-search="<?= htmlspecialchars(mb_strtolower($cat['name'] . ' ' . ($cat['parent_name'] ?? '') . ' ' . $cat['id']), ENT_QUOTES) ?>" style="<?= $cat['parent_id'] ? 'background:#fafafa;' : '' ?>">
                                 <td><?= $cat['id'] ?></td>
                                 <td>
-                                    <?php if ($cat['icon']): ?>
-                                        <img src="<?= BASE_URL ?>/assets/uploads/categories/<?= htmlspecialchars($cat['icon']) ?>" alt="Icon" style="width:40px; height:40px; object-fit:cover; border-radius:4px; border:1px solid #ddd;">
+                                    <?php $catIconUrl = getCategoryIconUrl($cat['icon'] ?? ''); ?>
+                                    <?php if ($catIconUrl !== ''): ?>
+                                        <img src="<?= htmlspecialchars($catIconUrl) ?>" alt="Icon" style="width:40px; height:40px; object-fit:cover; border-radius:4px; border:1px solid #ddd;">
                                     <?php else: ?>
                                         <div style="width:40px; height:40px; background:#f0f0f0; border-radius:4px; display:flex; align-items:center; justify-content:center; color:#999; font-size:12px;">-</div>
                                     <?php endif; ?>

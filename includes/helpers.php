@@ -1214,3 +1214,22 @@ function renderShopStockSoldHtml($stockQty, $soldQty) {
         . '</div>';
 }
 
+/**
+ * Resolusi URL icon kategori agar kompatibel dengan format path baru (uploads/categories/...)
+ * maupun format nama file lama (cat_xxxx.jfif di uploads/categories atau assets/uploads/categories).
+ */
+function getCategoryIconUrl($icon) {
+    $icon = trim((string)($icon ?? ''));
+    if ($icon === '') return '';
+    if (preg_match('#^https?://#i', $icon)) return $icon;
+
+    $clean = ltrim(str_replace('\\', '/', $icon), '/');
+    if (strpos($clean, 'uploads/') === 0 || strpos($clean, 'assets/') === 0) {
+        return BASE_URL . '/' . $clean;
+    }
+    if (file_exists(UPLOADS_PATH . '/categories/' . $clean)) {
+        return BASE_URL . '/uploads/categories/' . $clean;
+    }
+    return BASE_URL . '/assets/uploads/categories/' . $clean;
+}
+

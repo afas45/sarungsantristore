@@ -4,6 +4,8 @@ deployment:
     - export DEPLOYPATH=$HOME/public_html
     - /bin/mkdir -p $DEPLOYPATH/uploads/categories $DEPLOYPATH/uploads/products $DEPLOYPATH/uploads/settings $DEPLOYPATH/uploads/variants
     - /bin/cp -Rf admin api assets config includes pos shop $DEPLOYPATH
+    - /bin/cp -Rf uploads/categories/. $DEPLOYPATH/uploads/categories/
+    - /bin/cp -Rf uploads/settings/. $DEPLOYPATH/uploads/settings/
     - /bin/cp -f *.php $DEPLOYPATH
     - /bin/cp -f uploads/.htaccess $DEPLOYPATH/uploads/.htaccess
     - PHPBIN=$(command -v php || ls /usr/local/bin/php /opt/cpanel/ea-php8*/root/usr/bin/php 2>/dev/null | head -n 1); if [ -n "$PHPBIN" ] && [ -x "$PHPBIN" ]; then "$PHPBIN" scripts/auto_migrate.php "$DEPLOYPATH/config/database.php" "$DEPLOYPATH/config/schema_snapshot.json"; else echo "[WARN] PHP CLI tidak ditemukan, jalankan migrasi lewat admin/db_sync.php"; fi

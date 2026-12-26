@@ -12,11 +12,9 @@ assets/config/app.php
 .htaccess
 .user.ini
 
-# === File Upload User (Gambar Produk, Kategori, dll) ===
-# Folder uploads di-track, tapi isinya tidak
-uploads/categories/*
+# === File Upload User (Gambar Produk, Varian) ===
+# Folder uploads/categories dan uploads/settings ikut di-track di Git
 uploads/products/*
-uploads/settings/*
 uploads/variants/*
 uploads/uploads/**
 !uploads/.htaccess
