@@ -856,12 +856,12 @@ function getCategoryIcon($name) {
             <div class="hero-slider-wrapper" style="position: relative; overflow: hidden; border-radius: 12px; margin-bottom: 0; max-width: 100%; touch-action: pan-y; cursor: grab; aspect-ratio: 2 / 1;">
                 <div class="hero-slider" id="heroSlider" style="display: flex; transition: transform 0.5s ease-in-out; width: 300%; height: 100%; transform: translateX(0);">
                     
-                    <!-- Slide 1 (With Text) -->
-                    <div class="hero-banner" style="width: 100%; flex: 0 0 100%; margin-bottom: 0; border-radius: 0; background-color: transparent; background: linear-gradient(90deg, rgba(34, 9, 1, 1) 0%, rgba(34, 9, 1, 1) 45%, rgba(34, 9, 1, 0.7) 65%, transparent 85%) left center / 100% 100% no-repeat, url('<?= BASE_URL ?>/<?= htmlspecialchars($activeBanners[0]) ?>') right center / contain no-repeat; display: flex; align-items: center; padding: 0 5% 0 0%;">
+                    <!-- Slide 1 (Full Clear Image, Without Brown Overlay) -->
+                    <div class="hero-banner" style="width: 100%; flex: 0 0 100%; margin-bottom: 0; border-radius: 0; background: url('<?= BASE_URL ?>/<?= htmlspecialchars($activeBanners[0]) ?>') center center / cover no-repeat; display: flex; align-items: center; padding: 0 5% 0 0%;">
                         <div class="banner-text-content" style="max-width: 48%; position: relative; z-index: 2; padding-left: 4%;">
-                            <span style="font-size: clamp(1rem, 1.6vw, 1.3rem); font-weight: 600; color: #fff; display: block; margin-bottom: 6px;">Selamat Datang di</span>
-                            <h1 style="line-height: 1.2; margin-bottom: 12px; font-weight: 800; font-size: clamp(1.4rem, 3.8vw, 2.6rem); background: linear-gradient(to right, #ff9800, #ffeb3b); -webkit-background-clip: text; color: transparent; text-shadow: none;"><?= $storeName ?></h1>
-                            <p style="font-size: clamp(0.75rem, 1.1vw, 0.92rem); line-height: 1.6; margin-bottom: 20px; color: rgba(255,255,255,0.9); text-shadow: 1px 1px 2px rgba(0,0,0,0.4);">Temukan berbagai koleksi sarung, peci, baju koko, dan fashion muslim lainnya. Dapatkan harga spesial untuk pembelian grosir!</p>
+                            <span style="font-size: clamp(1rem, 1.6vw, 1.3rem); font-weight: 600; color: #fff; display: block; margin-bottom: 6px; text-shadow: 0 1px 4px rgba(0,0,0,0.55);">Selamat Datang di</span>
+                            <h1 style="line-height: 1.2; margin-bottom: 12px; font-weight: 800; font-size: clamp(1.4rem, 3.8vw, 2.6rem); background: linear-gradient(to right, #ff9800, #ffeb3b); -webkit-background-clip: text; color: transparent; text-shadow: none; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.45));"><?= $storeName ?></h1>
+                            <p style="font-size: clamp(0.75rem, 1.1vw, 0.92rem); line-height: 1.6; margin-bottom: 20px; color: rgba(255,255,255,0.95); text-shadow: 0 1px 4px rgba(0,0,0,0.6);">Temukan berbagai koleksi sarung, peci, baju koko, dan fashion muslim lainnya. Dapatkan harga spesial untuk pembelian grosir!</p>
                             <div class="hero-buttons" style="display: flex; gap: 10px; flex-wrap: wrap;">
                                 <a href="<?= BASE_URL ?>/shop/category.php" style="padding: 9px 22px; background: linear-gradient(135deg, #ff9800, #e65c00); color: #fff; font-weight: 700; font-size: 0.82rem; border-radius: 6px; text-decoration: none;">Semua Produk</a>
                                 <?php if ($priceType === 'Umum'): ?>

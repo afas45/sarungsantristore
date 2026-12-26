@@ -350,8 +350,29 @@ $showSearch  = true;
                 position: relative;
                 z-index: 1;
             }
+            .shop-product-grid .shop-product-card .product-details {
+                padding: 10px 10px 12px;
+            }
+            .shop-product-grid .shop-product-card .product-name {
+                font-weight: 400;
+                font-size: 0.72rem;
+                letter-spacing: -0.015em;
+                line-height: 1.3;
+                margin-bottom: 5px;
+                display: -webkit-box;
+                -webkit-line-clamp: 2;
+                -webkit-box-orient: vertical;
+                overflow: hidden;
+            }
 
             @media (max-width: 640px) {
+                .shop-product-grid .shop-product-card .product-details {
+                    padding: 9px 8px 11px;
+                }
+                .shop-product-grid .shop-product-card .product-name {
+                    font-size: 0.67rem;
+                    letter-spacing: -0.02em;
+                }
                 .shop-cat-section {
                     margin-bottom: 14px;
                 }
